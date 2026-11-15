@@ -3,6 +3,7 @@
   polymm-feeds record  [-c config.yaml] [--feeds a,b]        24/7 on the VPS, raw only
   polymm-feeds parse   [--date YYYY-MM-DD|yesterday] [--force] [--feeds a,b]   then the 100 ms grid (D-044)
   polymm-feeds grid    [--date YYYY-MM-DD|yesterday] [--hours 03,04] [--force]
+  polymm-feeds s0      --days D1,D2 [--out research/s0] [--example 2026-11-14T14:30:00]   the S0 report tables + PNGs
   polymm-feeds upload  [--root data] [--layers ...] [--prune-days N] [--dry]
   polymm-feeds fetch   --prefix feeds/tables/binance_perp_bbo/dt=2026-11-20 [--prefix ...] [--root data]
   polymm-feeds calendar [--from D --to D]
@@ -35,6 +36,10 @@ def main(argv: list[str] | None = None) -> None:
     g.add_argument("--date", default="yesterday")
     g.add_argument("--hours", default=None, help="comma list of HH; default every parsed hour")
     g.add_argument("--force", action="store_true")
+    s0 = sub.add_parser("s0")
+    s0.add_argument("--days", required=True)
+    s0.add_argument("--out", default="research/s0")
+    s0.add_argument("--example", default=None)
     u = sub.add_parser("upload")
     u.add_argument("--root", default=None, help="data root; default the config's data dir")
     u.add_argument("--layers", default=None, help="comma list; default raw,events,spot,reference,backfill,feeds")
@@ -81,6 +86,10 @@ def main(argv: list[str] | None = None) -> None:
 
         day = yesterday() if a.date == "yesterday" else a.date
         print(build_day(data, day, a.hours.split(",") if a.hours else None, a.force))
+    elif a.cmd == "s0":
+        from .s0_report import run
+
+        print(run(data, a.days.split(","), Path(a.out), a.example))
     elif a.cmd == "upload":
         from .upload import DEFAULT_LAYERS, run_upload
 

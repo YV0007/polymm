@@ -1,0 +1,490 @@
+"""S0 report (D-044): what the 100 ms grid, the clean windows and the staleness tables say.
+
+    polymm-feeds s0 --days 2026-11-13,2026-11-14 [--out research/s0] [--example 2026-11-14T14:30:00]
+
+Reads the local tables (data/feeds/tables/{grid_100ms, feeds_staleness, feeds_clean_windows,
+feeds_reconnects}) and writes PNGs + `tables.md` (every number of the research note) to --out.
+Why a report module and not a notebook: the same numbers are recomputed on every new day by
+one command, and the note quotes them by name.
+"""
+from __future__ import annotations
+
+import io
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+
+from .grid import COLS, NS, REF_COLS, REFS, RULES, SOURCES, STEP_NS
+
+log = logging.getLogger(__name__)
+
+LABEL = {"bn_perp": "Binance perp", "bn_spot": "Binance spot", "okx": "OKX perp", "bybit": "Bybit perp", "cb": "Coinbase BTC-USD", "hl": "Hyperliquid",
+         "chainlink": "Chainlink (PolyBolt)", "pyth": "Pyth (PolyBolt)", "twap60": "TWAP60 (PolyBolt)", "rtds_chainlink": "Chainlink (RTDS)", "pm": "Polymarket 15m Up"}
+COLOR = {"bn_perp": "#d62728", "bn_spot": "#ff7f0e", "okx": "#1f77b4", "bybit": "#17becf", "cb": "#2ca02c", "hl": "#9467bd",
+         "chainlink": "#000000", "pyth": "#8c564b", "twap60": "#7f7f7f", "rtds_chainlink": "#bcbd22", "pm": "#e377c2"}
+PRICE = {**{s: f"{s}_micro" for s in SOURCES}, **{r: f"{r}_px" for r in REFS}}
+VENUE_SET = ["bn_perp", "bn_spot", "okx", "bybit", "cb", "chainlink"]  # the proposed first venue set (checkpoint)
+
+
+def _t(day: str) -> int:
+    return int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) * NS
+
+
+def grid_files(root: Path, day: str) -> list[Path]:
+    return sorted((root / "feeds" / "tables" / "grid_100ms" / f"dt={day}").rglob("*.parquet"))
+
+
+def read_day(root: Path, day: str, cols: list[str]) -> pl.DataFrame:
+    f = grid_files(root, day)
+    return pl.scan_parquet(f).select(["t"] + cols).collect() if f else pl.DataFrame()
+
+
+def read_table(root: Path, table: str, days: list[str]) -> pl.DataFrame:
+    fs = [p for d in days for p in (root / "feeds" / "tables" / table / f"dt={d}").rglob("*.parquet")]
+    return pl.read_parquet(fs) if fs else pl.DataFrame()
+
+
+# ---- 1. coverage and clean windows ----------------------------------------------------------------
+
+
+def coverage(ws: pl.DataFrame, days: list[str]) -> pl.DataFrame:
+    """Per source × day: hours with data, % of time clean, closed seconds by reason."""
+    rows = []
+    for d in days:
+        t0, t1 = _t(d), _t(d) + 86400 * NS
+        w = ws.filter((pl.col("t0") < t1) & (pl.col("t1") > t0)).with_columns(
+            (pl.min_horizontal(pl.col("t1"), pl.lit(t1)) - pl.max_horizontal(pl.col("t0"), pl.lit(t0))).alias("len"))
+        for src in w["source"].unique().sort().to_list():
+            x = w.filter(pl.col("source") == src)
+            span = float(x["len"].sum()) / NS
+            nodata = float(x.filter(pl.col("reason") == "no_data")["len"].sum()) / NS
+            have = span - nodata
+            clean = float(x.filter(pl.col("clean"))["len"].sum()) / NS
+            by = {r: float(x.filter(pl.col("reason") == r)["len"].sum()) / NS for r in ("reconnect", "silence", "seq", "stale", "short")}
+            cnt = {f"n_{r}": int(x.filter(pl.col("reason") == r).height) for r in ("reconnect", "silence", "seq", "stale")}
+            rows.append({"day": d, "source": src, "hours_with_data": round(have / 3600, 2), "clean_pct": round(100 * clean / have, 2) if have else None,
+                         "n_clean_windows": int(x.filter(pl.col("clean")).height),
+                         "longest_clean_min": round(float(x.filter(pl.col("clean"))["len"].max() or 0) / NS / 60, 1),
+                         **{f"s_{k}": round(v, 1) for k, v in by.items()}, **cnt})
+    return pl.DataFrame(rows)
+
+
+def intersection(ws: pl.DataFrame, sources: list[str], days: list[str]) -> pl.DataFrame:
+    """Seconds where every source in `sources` is clean, per day, and the longest such stretch."""
+    rows = []
+    for d in days:
+        t0, t1 = _t(d), _t(d) + 86400 * NS
+        secs = np.ones(86400, dtype=bool)
+        have = np.zeros(86400, dtype=bool)
+        for src in sources:
+            x = ws.filter((pl.col("source") == src) & (pl.col("t0") < t1) & (pl.col("t1") > t0))
+            ok = np.zeros(86400, dtype=bool)
+            for r in x.iter_rows(named=True):
+                a, b = max(r["t0"], t0), min(r["t1"], t1)
+                if r["reason"] != "no_data":
+                    have[(a - t0) // NS:(b - t0 + NS - 1) // NS] = True
+                if r["clean"]:
+                    ok[(a - t0) // NS:(b - t0) // NS] = True
+            secs &= ok
+        runs = np.diff(np.concatenate([[0], secs.astype(int), [0]]))
+        starts, ends = np.where(runs == 1)[0], np.where(runs == -1)[0]
+        lens = ends - starts
+        rows.append({"day": d, "sources": "+".join(sources), "recorded_h": round(have.sum() / 3600, 2), "all_clean_h": round(secs.sum() / 3600, 2),
+                     "all_clean_pct_of_recorded": round(100 * secs.sum() / max(have.sum(), 1), 1), "n_stretches": int(len(lens)),
+                     "longest_min": round(float(lens.max()) / 60, 1) if len(lens) else 0.0,
+                     "stretches_ge_15min": int((lens >= 900).sum())})
+    return pl.DataFrame(rows)
+
+
+def plot_coverage(ws: pl.DataFrame, days: list[str], out: Path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+
+    srcs = [s for s in SOURCES + REFS if s in ws["source"].unique().to_list()]
+    fig, axes = plt.subplots(len(days), 1, figsize=(13, 0.42 * len(srcs) * len(days) + 1.2 * len(days)), squeeze=False)
+    colors = {"clean": "#2ca02c", "reconnect": "#d62728", "silence": "#ff7f0e", "seq": "#9467bd", "stale": "#1f77b4", "no_data": "#dddddd", "short": "#999999"}
+    for ax, d in zip(axes[:, 0], days):
+        t0 = _t(d)
+        for i, src in enumerate(srcs):
+            x = ws.filter((pl.col("source") == src) & (pl.col("t0") < t0 + 86400 * NS) & (pl.col("t1") > t0))
+            for r in x.iter_rows(named=True):
+                a = (max(r["t0"], t0) - t0) / NS / 3600
+                b = (min(r["t1"], t0 + 86400 * NS) - t0) / NS / 3600
+                key = "clean" if r["clean"] else r["reason"].split("+")[0]
+                ax.barh(i, max(b - a, 0.004), left=a, height=0.7, color=colors.get(key, "#333"), linewidth=0)
+        ax.set_yticks(range(len(srcs))); ax.set_yticklabels([LABEL[s] for s in srcs], fontsize=8)
+        ax.set_xlim(0, 24); ax.set_xlabel("UTC hour"); ax.set_title(f"{d}: clean windows per source (green = usable)", fontsize=10)
+        ax.invert_yaxis()
+    axes[0, 0].legend(handles=[Patch(color=c, label=k) for k, c in colors.items()], fontsize=7, ncol=7, loc="upper right")
+    fig.tight_layout(); fig.savefig(out / "coverage.png", dpi=130); plt.close(fig)
+
+
+# ---- 2. staleness ---------------------------------------------------------------------------------
+
+
+def staleness_pooled(st: pl.DataFrame) -> pl.DataFrame:
+    """n-weighted p50, worst-hour p99, pooled negative share per source (over all days)."""
+    return (st.group_by("source").agg(pl.col("n").sum().alias("n"), ((pl.col("p50") * pl.col("n")).sum() / pl.col("n").sum()).alias("p50_ms"),
+                                       ((pl.col("p95") * pl.col("n")).sum() / pl.col("n").sum()).alias("p95_ms"), pl.col("p99").max().alias("p99_worst_hour_ms"),
+                                       pl.col("p01").min().alias("p01_min_hour_ms"), pl.col("min").min().alias("min_ms"), pl.col("max").max().alias("max_ms"),
+                                       ((pl.col("neg_share") * pl.col("n")).sum() / pl.col("n").sum()).alias("neg_share"), pl.col("hour").n_unique().alias("hours"))
+            .sort("p50_ms").with_columns(pl.col("p50_ms", "p95_ms", "p99_worst_hour_ms", "p01_min_hour_ms", "min_ms", "max_ms").round(1), pl.col("neg_share").round(4)))
+
+
+def plot_staleness(st: pl.DataFrame, out: Path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    srcs = [s for s in SOURCES + REFS if s in st["source"].unique().to_list()]
+    # hour-of-day shape: p50 and p99 per source, days overlaid as thin lines, mean as thick
+    fig, axes = plt.subplots(2, 1, figsize=(11, 8), sharex=True)
+    for ax, q in zip(axes, ("p50", "p99")):
+        for s in srcs:
+            x = st.filter(pl.col("source") == s)
+            for d in x["day"].unique().sort().to_list():
+                y = x.filter(pl.col("day") == d).sort("hour")
+                ax.plot(y["hour"], y[q], color=COLOR[s], alpha=0.35, lw=0.8)
+            m = x.group_by("hour").agg(pl.col(q).mean()).sort("hour")
+            ax.plot(m["hour"], m[q], color=COLOR[s], lw=2, label=LABEL[s])
+        ax.set_yscale("log"); ax.set_ylabel(f"{q} staleness, ms (log)"); ax.grid(alpha=0.3, which="both")
+    axes[0].set_title("Staleness = our receive stamp − venue stamp, by UTC hour (thin: each day, thick: mean)")
+    axes[1].set_xlabel("UTC hour"); axes[0].legend(fontsize=7, ncol=3); axes[1].set_xticks(range(0, 24, 2))
+    fig.tight_layout(); fig.savefig(out / "staleness_hourly.png", dpi=130); plt.close(fig)
+    # quantile ladder per source (pooled over hours by n-weight)
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    qs = ["p01", "p05", "p25", "p50", "p75", "p95", "p99"]
+    pooled = st.group_by("source").agg([((pl.col(q) * pl.col("n")).sum() / pl.col("n").sum()).alias(q) for q in qs])
+    for i, s in enumerate(srcs):
+        r = pooled.filter(pl.col("source") == s)
+        if r.height:
+            ax.plot(range(len(qs)), [r[q][0] for q in qs], marker="o", color=COLOR[s], label=LABEL[s])
+    ax.set_xticks(range(len(qs))); ax.set_xticklabels(qs); ax.set_yscale("log"); ax.set_ylabel("ms (log)"); ax.grid(alpha=0.3, which="both")
+    ax.set_title("Staleness quantiles per source (pooled over hours)"); ax.legend(fontsize=7, ncol=2)
+    fig.tight_layout(); fig.savefig(out / "staleness_quantiles.png", dpi=130); plt.close(fig)
+
+
+# ---- 3. on the grid: age, gaps, anomalies, lead–lag teaser ----------------------------------------
+
+
+def _clean_mask(ws: pl.DataFrame, srcs: list[str], t: pl.Series) -> pl.Series:
+    """True where every source in srcs is clean at grid time t (sorted)."""
+    ok = np.ones(t.len(), dtype=bool)
+    tv = t.to_numpy()
+    for s in srcs:
+        m = np.zeros(t.len(), dtype=bool)
+        for r in ws.filter((pl.col("source") == s) & pl.col("clean")).iter_rows(named=True):
+            a, b = np.searchsorted(tv, r["t0"], side="left"), np.searchsorted(tv, r["t1"], side="left")
+            m[a:b] = True
+        ok &= m
+    return pl.Series(ok)
+
+
+def age_table(root: Path, ws: pl.DataFrame, days: list[str]) -> pl.DataFrame:
+    """How old is each source's quote at a random clean grid point: p50/p90/p99 and P(age > 1 s)."""
+    rows = []
+    for d in days:
+        g = read_day(root, d, [f"{s}_ts_recv" for s in SOURCES + REFS] + ["pm_ts_recv"])
+        if not g.height:
+            continue
+        for s in SOURCES + REFS + ["pm"]:
+            col = f"{s}_ts_recv"
+            m = _clean_mask(ws, [s], g["t"]) if s != "pm" else pl.Series(np.ones(g.height, dtype=bool))
+            a = g.filter(m & pl.col(col).is_not_null()).select(((pl.col("t") - pl.col(col)) / 1e6).alias("age"))["age"]
+            if a.len():
+                rows.append({"day": d, "source": s, "grid_pts": a.len(), "age_p50_ms": round(float(a.quantile(0.5)), 0), "age_p90_ms": round(float(a.quantile(0.9)), 0),
+                             "age_p99_ms": round(float(a.quantile(0.99)), 0), "share_age_gt_1s": round(float((a > 1000).mean()), 4),
+                             "share_age_gt_5s": round(float((a > 5000).mean()), 4), "null_share": round(float(g[col].null_count() / g.height), 4)})
+    return pl.DataFrame(rows)
+
+
+def gaps_table(root: Path, ws: pl.DataFrame, days: list[str]) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Each source's price against Binance perp's microprice, in bp, on clean grid points of both:
+    mean, std, p01, p99; and 1-min means of a few gaps for the chart."""
+    rows, series = [], []
+    for d in days:
+        cols = list(dict.fromkeys(list(PRICE.values()) + ["usdt_bid", "usdt_ask", "pm_mid"]))
+        g = read_day(root, d, cols)
+        if not g.height or g["bn_perp_micro"].null_count() == g.height:
+            continue
+        base = pl.col("bn_perp_micro")
+        for s in SOURCES + REFS:
+            if s == "bn_perp":
+                continue
+            m = _clean_mask(ws, ["bn_perp", s], g["t"])
+            x = g.filter(m).select("t", ((pl.col(PRICE[s]) / base - 1) * 1e4).alias("bp"), ((pl.col("usdt_bid") + pl.col("usdt_ask")) / 2).alias("usdt")).drop_nulls(["bp"])
+            if not x.height:
+                continue
+            bp = x["bp"]
+            r = {"day": d, "source": s, "n": bp.len(), "mean_bp": round(float(bp.mean()), 2), "std_bp": round(float(bp.std()), 2),
+                 "p01_bp": round(float(bp.quantile(0.01)), 2), "p99_bp": round(float(bp.quantile(0.99)), 2)}
+            if s == "cb":  # Coinbase quotes USD; the others USDT: remove the USDT/USD basis
+                adj = x.with_columns((pl.col("bp") - (pl.col("usdt") - 1) * 1e4).alias("adj")).drop_nulls(["adj"])["adj"]
+                r["mean_bp_usdt_adjusted"] = round(float(adj.mean()), 2) if adj.len() else None
+                r["usdt_usd_mean"] = round(float(x["usdt"].mean()), 5) if x["usdt"].null_count() < x.height else None
+            rows.append(r)
+            if s in ("cb", "okx", "chainlink", "pyth", "hl"):
+                series.append(x.with_columns(pl.lit(s).alias("source"), pl.lit(d).alias("day"), (pl.col("t") // (60 * NS) * 60).alias("minute"))
+                              .group_by("day", "source", "minute").agg(pl.col("bp").mean().alias("bp")))
+    return pl.DataFrame(rows), (pl.concat(series) if series else pl.DataFrame())
+
+
+def plot_gaps(series: pl.DataFrame, out: Path) -> None:
+    if not series.height:
+        return
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    days = series["day"].unique().sort().to_list()
+    fig, axes = plt.subplots(len(days), 1, figsize=(12, 3.2 * len(days)), squeeze=False, sharey=True)
+    for ax, d in zip(axes[:, 0], days):
+        t0 = _t(d) // NS
+        for s in ("okx", "cb", "hl", "chainlink", "pyth"):
+            x = series.filter((pl.col("day") == d) & (pl.col("source") == s)).sort("minute")
+            if x.height:
+                ax.plot((x["minute"] - t0) / 3600, x["bp"], lw=0.8, color=COLOR[s], label=LABEL[s])
+        ax.axhline(0, color="k", lw=0.6); ax.set_xlim(0, 24); ax.set_ylabel("gap to Binance perp micro, bp"); ax.set_title(f"{d}: 1-minute mean gaps", fontsize=10)
+        ax.grid(alpha=0.3)
+    axes[0, 0].legend(fontsize=7, ncol=5); axes[-1, 0].set_xlabel("UTC hour")
+    fig.tight_layout(); fig.savefig(out / "gaps_day.png", dpi=130); plt.close(fig)
+
+
+def anomalies(root: Path, days: list[str]) -> pl.DataFrame:
+    """Things that should not happen, counted on the grid: crossed or locked books, non-positive
+    sizes, 100 ms moves above 30 bp (on a fresh update), prices outside ±2 % of Binance perp,
+    Polymarket quotes outside (0, 1), Chainlink (PolyBolt) vs Chainlink (RTDS) disagreement."""
+    rows = []
+    for d in days:
+        need = []
+        for s in SOURCES:
+            need += [f"{s}_bid", f"{s}_ask", f"{s}_bid_sz", f"{s}_ask_sz", f"{s}_ts_recv", f"{s}_micro"]
+        for r in REFS:
+            need += [f"{r}_px", f"{r}_ts_price", f"{r}_ts_recv"]
+        need += ["pm_bid", "pm_ask", "win"]
+        g = read_day(root, d, need)
+        if not g.height:
+            continue
+        for s in SOURCES:
+            b, a, bs, as_ = (pl.col(f"{s}_{c}") for c in ("bid", "ask", "bid_sz", "ask_sz"))
+            fresh = pl.col(f"{s}_ts_recv").diff() > 0  # a new update landed in this bin
+            ret = (pl.col(f"{s}_micro") / pl.col(f"{s}_micro").shift(1) - 1).abs() * 1e4
+            x = g.select(
+                (b >= a).sum().alias("crossed_or_locked"), ((bs <= 0) | (as_ <= 0)).sum().alias("nonpos_size"),
+                (fresh & (ret > 30)).sum().alias("jumps_gt_30bp_100ms"), (fresh & (ret > 100)).sum().alias("jumps_gt_100bp_100ms"),
+                ((pl.col(f"{s}_micro") / pl.col("bn_perp_micro") - 1).abs() > 0.02).sum().alias("outside_2pct_of_perp"),
+                pl.col(f"{s}_ts_recv").diff().filter(pl.col(f"{s}_ts_recv").diff() > 0).count().alias("bins_with_update"))
+            rows.append({"day": d, "source": s, **x.row(0, named=True)})
+        for r in REFS:
+            fresh = pl.col(f"{r}_ts_recv").diff() > 0
+            ret = (pl.col(f"{r}_px") / pl.col(f"{r}_px").shift(1) - 1).abs() * 1e4
+            x = g.select((fresh & (ret > 30)).sum().alias("jumps_gt_30bp_100ms"), (fresh & (ret > 100)).sum().alias("jumps_gt_100bp_100ms"),
+                         ((pl.col(f"{r}_px") / pl.col("bn_perp_micro") - 1).abs() > 0.02).sum().alias("outside_2pct_of_perp"),
+                         fresh.sum().alias("bins_with_update"),
+                         # ts_price going backwards: a replayed or reordered value
+                         (pl.col(f"{r}_ts_price").diff() < 0).sum().alias("ts_price_backwards"))
+            rows.append({"day": d, "source": r, **x.row(0, named=True)})
+        pm = g.select(((pl.col("pm_bid") <= 0) | (pl.col("pm_ask") >= 1) | (pl.col("pm_bid") >= pl.col("pm_ask"))).sum().alias("crossed_or_locked"),
+                      pl.col("win").n_unique().alias("windows"), pl.col("win").filter(pl.col("pm_bid").is_not_null()).n_unique().alias("windows_with_quotes"))
+        rows.append({"day": d, "source": "pm", **pm.row(0, named=True)})
+        # the two Chainlink feeds: same ts_price → same value?
+        both = g.filter(pl.col("chainlink_ts_price").is_not_null() & pl.col("rtds_chainlink_ts_price").is_not_null() & (pl.col("chainlink_ts_price") == pl.col("rtds_chainlink_ts_price")))
+        if both.height:
+            rows.append({"day": d, "source": "chainlink_vs_rtds", "bins_same_ts_price": both.height,
+                         "value_differs": int((both["chainlink_px"] != both["rtds_chainlink_px"]).sum()),
+                         "rtds_minus_polybolt_recv_ms_p50": round(float(((both["rtds_chainlink_ts_recv"] - both["chainlink_ts_recv"]) / 1e6).quantile(0.5)), 0)})
+    return pl.DataFrame(rows, infer_schema_length=None)
+
+
+def leadlag_teaser(root: Path, ws: pl.DataFrame, days: list[str], max_lag: int = 20) -> pl.DataFrame:
+    """A first look only (S2 does this properly, Hayashi–Yoshida): correlation of 100 ms log-returns
+    of each source with Binance perp's, at lags −max_lag..+max_lag bins, on the clean intersection.
+    A peak at lag k > 0 means the source moves k bins AFTER the perp (it lags); at k < 0 it leads."""
+    rows = []
+    for d in days:
+        g = read_day(root, d, list(dict.fromkeys(PRICE.values())))
+        if not g.height:
+            continue
+        m = _clean_mask(ws, VENUE_SET, g["t"])
+        g = g.filter(m)
+        if g.height < 10_000:
+            continue
+        base = np.diff(np.log(g["bn_perp_micro"].to_numpy()))
+        for s in SOURCES + REFS:
+            if s == "bn_perp":
+                continue
+            y = g[PRICE[s]].to_numpy().astype(float)
+            if np.isnan(y).mean() > 0.5:
+                continue
+            ry = np.diff(np.log(y))
+            ok = np.isfinite(ry) & np.isfinite(base)
+            best, bestc, c0 = 0, -1.0, 0.0
+            cs = {}
+            for k in range(-max_lag, max_lag + 1):
+                if k >= 0:
+                    a, b = base[: len(base) - k], ry[k:]
+                else:
+                    a, b = base[-k:], ry[: len(ry) + k]
+                o = ok[: len(ok) - abs(k)] if k >= 0 else ok[-k:]
+                o = o & (ok[k:] if k >= 0 else ok[: len(ok) + k])
+                if o.sum() < 1000:
+                    continue
+                c = float(np.corrcoef(a[o], b[o])[0, 1])
+                cs[k] = c
+                if c > bestc:
+                    best, bestc = k, c
+            rows.append({"day": d, "source": s, "best_lag_ms": best * 100, "corr_at_best": round(bestc, 3), "corr_at_0": round(cs.get(0, float("nan")), 3),
+                         "corr_at_-500ms": round(cs.get(-5, float("nan")), 3), "corr_at_+500ms": round(cs.get(5, float("nan")), 3),
+                         "sum_corr_lag_gt0": round(sum(v for k, v in cs.items() if k > 0), 3), "sum_corr_lag_lt0": round(sum(v for k, v in cs.items() if k < 0), 3)})
+    return pl.DataFrame(rows)
+
+
+# ---- 4. examples ----------------------------------------------------------------------------------
+
+
+def plot_example(root: Path, when: str, out: Path, span_s: float = 10.0) -> dict:
+    """All sources for `span_s` seconds from `when` (ISO UTC), in bp relative to Binance perp's
+    micro at the start: the picture of lead, lag, tick size and the oracle stairs."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    t0 = int(datetime.fromisoformat(when).replace(tzinfo=timezone.utc).timestamp() * NS)
+    day = datetime.fromtimestamp(t0 / NS, tz=timezone.utc).strftime("%Y-%m-%d")
+    cols = list(dict.fromkeys(list(PRICE.values()) + [f"{s}_bid" for s in SOURCES] + [f"{s}_ask" for s in SOURCES] + [f"{s}_ts_recv" for s in SOURCES + REFS] + ["pm_bid", "pm_ask", "pm_mid"]))
+    g = pl.scan_parquet(grid_files(root, day)).select(["t"] + cols).filter((pl.col("t") >= t0) & (pl.col("t") < t0 + int(span_s * NS))).collect()
+    if not g.height:
+        return {}
+    ref = float(g["bn_perp_micro"][0])
+    x = (g["t"] - t0).to_numpy() / NS
+    fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True, gridspec_kw={"height_ratios": [3, 1]})
+    ax = axes[0]
+    for s in SOURCES + REFS:
+        y = (g[PRICE[s]].to_numpy() / ref - 1) * 1e4
+        ax.step(x, y, where="post", color=COLOR[s], lw=1.6 if s == "bn_perp" else 1.0, label=LABEL[s], alpha=0.95 if s in VENUE_SET else 0.6)
+    bid = (g["bn_perp_bid"].to_numpy() / ref - 1) * 1e4
+    ask = (g["bn_perp_ask"].to_numpy() / ref - 1) * 1e4
+    ax.fill_between(x, bid, ask, step="post", color=COLOR["bn_perp"], alpha=0.08, label="Binance perp bid–ask")
+    ax.set_ylabel("bp vs Binance perp micro at t=0"); ax.grid(alpha=0.3); ax.legend(fontsize=7, ncol=4)
+    ax.set_title(f"{when}Z: every source on the 100 ms grid ({span_s:.0f} s)")
+    ax2 = axes[1]
+    pm = g.select("t", "pm_bid", "pm_ask", "pm_mid")
+    ax2.step(x, pm["pm_bid"].to_numpy(), where="post", color=COLOR["pm"], lw=1, label="Polymarket 15m Up bid")
+    ax2.step(x, pm["pm_ask"].to_numpy(), where="post", color=COLOR["pm"], lw=1, ls="--", label="ask")
+    ax2.set_ylabel("Polymarket Up price"); ax2.set_xlabel("seconds"); ax2.grid(alpha=0.3); ax2.legend(fontsize=7)
+    fig.tight_layout(); fig.savefig(out / "example_10s.png", dpi=130); plt.close(fig)
+    # the same rows as text: first 2 s, a few sources
+    show = ["t", "bn_perp_bid", "bn_perp_ask", "bn_perp_micro", "bn_perp_ts_recv", "okx_micro", "okx_ts_recv", "cb_micro", "chainlink_px", "chainlink_ts_recv", "pm_bid", "pm_ask"]
+    head = g.select(show).head(20).with_columns([((pl.col("t") - t0) / NS).alias("sec")]
+                                                 + [((pl.col("t") - pl.col(c)) / 1e6).round(0).alias(c.replace("_ts_recv", "_age_ms")) for c in show if c.endswith("_ts_recv")])
+    head = head.select(["sec", "bn_perp_bid", "bn_perp_ask", "bn_perp_micro", "bn_perp_age_ms", "okx_micro", "okx_age_ms", "cb_micro", "chainlink_px", "chainlink_age_ms", "pm_bid", "pm_ask"])
+    return {"ref": ref, "rows": head}
+
+
+def busiest_10s(root: Path, day: str) -> str:
+    """The 10 s window with the largest |move| of Binance perp's micro on `day` (ISO start)."""
+    g = read_day(root, day, ["bn_perp_micro"]).with_columns((pl.col("t") // (10 * NS)).alias("w"))
+    x = g.group_by("w").agg(((pl.col("bn_perp_micro").max() / pl.col("bn_perp_micro").min() - 1) * 1e4).alias("range_bp")).sort("range_bp", descending=True)
+    w = int(x["w"][0])
+    return datetime.fromtimestamp(w * 10, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def raw_to_grid_example(root: Path, when: str, n_raw: int = 6) -> dict:
+    """The same second three ways: raw frames (as received), parsed rows, grid rows."""
+    import zstandard as zstd
+
+    t0 = int(datetime.fromisoformat(when).replace(tzinfo=timezone.utc).timestamp() * NS)
+    dt = datetime.fromtimestamp(t0 / NS, tz=timezone.utc)
+    day, hour = dt.strftime("%Y-%m-%d"), dt.strftime("%H")
+    out: dict = {}
+    for feed in ("binance_perp_bbo", "okx", "polybolt"):
+        d = root / "feeds" / "raw" / feed / f"dt={day}" / f"hour={hour}"
+        lines = []
+        for f in sorted(d.glob("*.jsonl.zst")) if d.exists() else []:
+            with open(f, "rb") as fh, zstd.ZstdDecompressor().stream_reader(fh) as r:
+                for line in io.TextIOWrapper(r, encoding="utf-8"):
+                    ts = int(line.split("\t", 1)[0])
+                    if ts >= t0 and len(lines) < n_raw:
+                        lines.append(line.rstrip("\n")[:220])
+                    if len(lines) >= n_raw:
+                        break
+            if len(lines) >= n_raw:
+                break
+        out[f"raw_{feed}"] = lines
+    for table, src in (("binance_perp_bbo", "bn_perp"), ("okx_bbo", "okx"), ("poly_reference_price", "chainlink")):
+        fs = sorted((root / "feeds" / "tables" / table / f"dt={day}" / f"hour={hour}").glob("*.parquet"))
+        if fs:
+            q = pl.scan_parquet(fs).filter((pl.col("ts_recv") >= t0) & (pl.col("ts_recv") < t0 + NS))
+            if table == "poly_reference_price":
+                q = q.filter(pl.col("source") == "chainlink")
+            out[f"parsed_{table}"] = q.head(n_raw).collect()
+    return out
+
+
+# ---- driver ----------------------------------------------------------------------------------------
+
+
+def _md(df: pl.DataFrame) -> str:
+    if not df.height:
+        return "_(empty)_\n"
+    cols = df.columns
+    L = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+    for r in df.iter_rows():
+        L.append("| " + " | ".join("" if v is None else (f"{v:.4g}" if isinstance(v, float) else str(v)) for v in r) + " |")
+    return "\n".join(L) + "\n"
+
+
+def run(root: Path, days: list[str], out: Path, example: str | None = None) -> Path:
+    out.mkdir(parents=True, exist_ok=True)
+    ws = read_table(root, "feeds_clean_windows", days)
+    st = read_table(root, "feeds_staleness", days)
+    rec = read_table(root, "feeds_reconnects", days)
+    md = [f"# S0 tables — {', '.join(days)}", ""]
+    inv = []
+    for d in days:
+        fs = grid_files(root, d)
+        inv.append({"day": d, "grid_hours": len(fs), "grid_rows": sum(pl.scan_parquet(f).select(pl.len()).collect().item() for f in fs),
+                    "grid_MB": round(sum(f.stat().st_size for f in fs) / 1e6, 1)})
+    md += ["## Inventory", _md(pl.DataFrame(inv))]
+    if rec.height:
+        md += ["## Reconnects per feed and day", _md(rec.with_columns(pl.from_epoch(pl.col("ts_recv") // NS, time_unit="s").dt.strftime("%Y-%m-%d").alias("day"))
+                                                     .group_by("day", "feed").len().sort("day", "feed"))]
+    cov = coverage(ws, days)
+    md += ["## Clean-window coverage per source and day", _md(cov)]
+    inter = intersection(ws, VENUE_SET, days)
+    md += ["## Intersection of the proposed first venue set", _md(inter)]
+    md += ["## Staleness pooled per source", _md(staleness_pooled(st))]
+    md += ["## Staleness per source and hour (p50 / p99 ms)", _md(st.select("source", "day", "hour", "n", "p50", "p99", "neg_share").sort("source", "day", "hour"))]
+    plot_coverage(ws, days, out)
+    plot_staleness(st, out)
+    age = age_table(root, ws, days)
+    md += ["## Quote age at a clean grid point", _md(age)]
+    gaps, series = gaps_table(root, ws, days)
+    md += ["## Gaps to Binance perp microprice (bp, clean points of both)", _md(gaps)]
+    plot_gaps(series, out)
+    an = anomalies(root, days)
+    md += ["## Anomaly counts", _md(an)]
+    ll = leadlag_teaser(root, ws, days)
+    md += ["## Lead–lag teaser (100 ms return correlation vs Binance perp; + = source lags)", _md(ll)]
+    when = example or busiest_10s(root, days[-1])
+    ex = plot_example(root, when, out)
+    md += [f"## Example window: {when}Z (busiest 10 s of {days[-1]} by Binance perp range)"]
+    if ex:
+        md += [f"reference price {ex['ref']:.1f}", "", _md(ex["rows"])]
+    r2g = raw_to_grid_example(root, when)
+    for k, v in r2g.items():
+        md += [f"### {k}", ""]
+        if isinstance(v, list):
+            md += ["```", *v, "```", ""]
+        else:
+            md += [_md(v)]
+    (out / "tables.md").write_text("\n".join(md))
+    for name, df in (("coverage", cov), ("intersection", inter), ("staleness_pooled", staleness_pooled(st)), ("age", age), ("gaps", gaps), ("anomalies", an), ("leadlag_teaser", ll)):
+        if df.height:
+            df.write_csv(out / f"{name}.csv")
+    return out / "tables.md"

@@ -435,3 +435,15 @@ def test_grid_clean_windows_and_staleness(tmp_path):
     assert abs(p["p50"] - 130.0) < 1e-6 and p["n"] == 71_860 and p["neg_share"] == 0.0
     assert st.filter(pl.col("source") == "chainlink")["p50"][0] == 1200.0  # snapshot replay excluded
     assert "bn_spot" not in st["source"].to_list()  # no venue stamp, no staleness
+
+
+def test_s0_report_runs_on_the_fixture(tmp_path):
+    from polymm.feeds.grid import build_day
+    from polymm.feeds.s0_report import run
+
+    day = _grid_fixture(tmp_path)
+    build_day(tmp_path, day)
+    md = run(tmp_path, [day], tmp_path / "s0", example=f"{day}T03:00:00")
+    text = md.read_text()
+    assert "## Clean-window coverage" in text and "bn_perp" in text and (tmp_path / "s0" / "coverage.png").exists()
+    assert (tmp_path / "s0" / "example_10s.png").exists()

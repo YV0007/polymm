@@ -43,7 +43,9 @@ def iter_lines(path: Path):
             yield line.encode()
 
 
-CHUNK_LINES = 200_000  # rows held in Python before they go to the Parquet writer
+CHUNK_ROWS = 300_000  # rows (over all tables) held in Python before they go to the Parquet writer
+# Why rows and not lines: a depth line is ~100 level rows; 200 000 depth lines were 20 M rows
+# and 3.5 GB on the VPS (2026-11-15), the very peak the chunking was meant to remove
 
 
 class _HourWriter:
@@ -51,7 +53,7 @@ class _HourWriter:
     Why stream in chunks (D-044): the first parser held a whole hour as Python tuples and
     turned it into a table at the end; a 2.5 M-row Binance hour was ~2 GB that way and the
     VPS OOM-killed the parse of 2026-11-14 (4 GB box, two recorders beside it). A writer
-    takes CHUNK_LINES rows at a time, so memory is flat whatever the hour's size."""
+    takes CHUNK_ROWS rows at a time, so memory is flat whatever the hour's size."""
 
     def __init__(self, root: Path, feed: str, day: str, hour: str):
         self.root, self.feed, self.day, self.hour = root, feed, day, hour
@@ -185,7 +187,7 @@ def parse_hour(root: Path, feed: str, day: str, hour: str) -> dict:
         for line in iter_lines(f):
             n_lines += 1
             parse_line(feed, line, rows, errors)
-            if n_lines % CHUNK_LINES == 0:
+            if n_lines % 1000 == 0 and sum(map(len, rows.values())) >= CHUNK_ROWS:
                 flush()
     flush()
     writer.close()
