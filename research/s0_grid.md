@@ -1,0 +1,325 @@
+# S0 — the joint clock: what we recorded, what we built, what the data says
+
+Date: 2026-11-15. Decision D-044. Code: `src/polymm/feeds/grid.py` (tables), `src/polymm/feeds/s0_report.py`
+(this note's numbers and charts, `polymm-feeds s0`), `src/polymm/feeds/parse.py` (streaming parse).
+Tables (bucket and `data_vps/feeds/tables/`): `grid_100ms`, `feeds_clean_windows`, `feeds_staleness`.
+Every number here is in `research/s0/tables.md` (and `*.csv`); the charts are `research/s0/*.png`.
+
+**Data:** 41 hours of all 12 external feeds plus the Polymarket recorder: 2026-11-13 21:07 → 11-15 14:00 UTC
+(11-13: 3 h, 11-14: 24 h, 11-15: 14 h). That is three partial weekdays; no weekend, no macro release, no
+large liquidation cascade. Everything below is **provisional** and will be rerun as days accumulate.
+
+## 0. In one paragraph
+
+Every venue now sits on one 100 ms receive clock with both stamps kept, so "what did we know at $t$" is a
+row lookup. The venues are clean 98.6 % of the day together (11-14: 23.7 of 24 hours, 29 stretches ≥ 15 min,
+longest 2 h). Transit from the Asian perp venues is a tight 130 ms (OKX p50 130, p99 144), Coinbase 58 ms, and
+the Chainlink feed that Polymarket settles on carries its value 1.2 s after the oracle's own timestamp, 1.9 s
+behind Binance in the lead–lag teaser. Two things need fixing on our side, not the venues': the Binance
+best-bid/ask stream is stamped late in bursts (p99 4–17 s in the three busiest hours of 11-14) because the
+recorder's single event loop saturates at ~3 000 frames/s, and RTDS still drops its subscription every
+10–40 min (the watchdog recovers it; 1 % of Chainlink seconds lost). The surprise in the data: on the busiest
+10 s of 11-15, the Polymarket 15m book moved in the **same 100 ms bin** as Binance's jump reached us, i.e.
+the makers there see Binance at least ~130 ms before our VPS does.
+
+## 1. What S0 built
+
+**`grid_100ms`** — per hour 36 000 rows; row $t$ holds for each source the last update whose receive stamp
+is $\le t$. Kept per source: `ts_recv` (so age $= t - $ `ts_recv`), `ts_venue` (so staleness $=$ `ts_recv` $-$
+`ts_venue`), bid, ask, sizes, microprice; for the reference prices (Chainlink, its 60 s TWAP, Pyth, RTDS
+Chainlink) the value and the oracle's own `ts_price`; Coinbase USDT-USD; the Polymarket BTC 15m "Up" top of
+book of the window containing $t$ (never carried into the next window). Sources: `bn_perp`, `bn_spot`, `okx`,
+`bybit`, `cb`, `hl`, `chainlink`, `pyth`, `twap60`, `rtds_chainlink`, `usdt`, `pm`. ~100 MB per day.
+Nothing is interpolated: a source that has not spoken shows its last quote and a growing age.
+
+Why 100 ms: the leads the plan is after are 50–300 ms (plan §3.3); a 1 s grid averages them away (Epps
+effect); 10 ms would be 8.6 M rows/day of mostly repeats. Why the receive clock: it is the only clock the
+live engine will have. A model trained on venue stamps would learn leads that we cannot act on.
+
+**`feeds_clean_windows`** — per source, intervals $[t_0, t_1)$ marked clean or closed with a reason:
+`reconnect` (marker until 2 s after the first new frame), `silence` (a gap longer than the source's normal
+cadence allows: 5 s for the venues, 10 s for the once-a-second references; the hour's edges included),
+`seq` (a sequence number going backwards or skipping closes the interval between the two frames), `stale`
+(a 1 s bucket whose median staleness is above the source's band: 700 ms for the perps, 500 ms Coinbase,
+1.5 s Hyperliquid/Pyth, 4 s Chainlink), `no_data`, `short` (< 10 s). Every test from S1 on runs on the
+**intersection** of the clean windows of the sources it uses, declared here once, so no analysis picks
+its own sample.
+
+**`feeds_staleness`** — per source × hour: $n$, mean, min, max, share negative, quantiles 1/5/25/50/75/95/99
+of staleness. These are the priors of the lag $\ell_i$ in the filter and the input of its time-of-day shape.
+
+**The parse now streams.** Found on the way: the VPS had OOM-killed the 11-14 parse at 00:20 (2 GB peak
+holding an hour of Binance quotes as Python tuples; the box has 4 GB and two recorders). Rows now go to a
+Parquet writer every 300 000 rows (by rows, not lines: a depth line is ~100 level rows, and the first fix
+by lines reached 3.5 GB on the depth feed before I killed it). Peak now ~230 MB on the same hour. Hours
+still open are skipped, never half-parsed.
+
+## 2. One second, three ways: raw → parsed → grid
+
+The busiest 10 s of 11-15 start at 09:02:50 UTC. The first raw Binance frame after that instant, as the VPS
+stored it (`<ts_recv_ns>\t<conn_id>\t<frame>`):
+
+```
+1794733370006368210  8  {"stream":"btcusdt@bookTicker","data":{"e":"bookTicker","u":12121406783070,
+                         "s":"BTCUSDT","b":"65437.20","B":"7.686","a":"65437.30","A":"0.055",
+                         "T":1794733369885,"E":1794733369885}}
+```
+
+Read it as a practitioner: `E` (ms) is when Binance emitted it, our stamp is ns, so staleness
+$= 1794733370006.4 - 1794733369885 = 121$ ms, this frame's share of the 130 ms Tokyo → Falkenstein path.
+`u` is the update id (our sequence check), `B`/`A` the sizes at the touch (microprice input). The parsed row
+is the same information typed: `ts_recv 1794733370006368210, ts_venue 1794733369885000000, update_id
+12121406783070, bid 65437.2, bid_qty 7.686, ask 65437.3, ask_qty 0.055`. OKX's frame of the same instant
+carries `ts 1794733369870, seqId 354074746340, bid 65435.2 × 772.84 (54 orders), ask 65435.3 × 168.69`,
+and PolyBolt's `{"channel":"price.crypto","ts":1794733369000,"payload":{"source":"chainlink","value":
+65425.65,"timestamp":1794733369000}}`: a value stamped on the oracle's whole second, 1.43 s before we got it.
+
+The grid rows for the first second (ages in ms; the full 2 s are in `tables.md`):
+
+| sec | perp bid | perp ask | perp micro | perp age | OKX micro | OKX age | Coinbase micro | Chainlink | CL age | PM bid | PM ask |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.0 | 65437.2 | 65437.3 | 65437.30 | 0 | 65435.28 | 8 | 65427.56 | 65428.39 | 1120 | 0.92 | 0.93 |
+| 0.1 | 65443.6 | 65443.7 | 65443.65 | 1 | 65435.30 | 8 | 65427.56 | 65428.39 | 1220 | 0.92 | 0.93 |
+| 0.5 | 65443.6 | 65443.7 | 65443.62 | 1 | 65435.29 | 8 | 65430.82 | 65425.65 | 71 | 0.92 | 0.93 |
+| 1.0 | 65443.6 | 65443.7 | 65443.69 | 23 | 65441.29 | 9 | 65431.66 | 65425.65 | 571 | 0.92 | 0.93 |
+
+What to see: at 0.1 s Binance's perp jumped 6.4 USD (10 bp); OKX shows the same jump only at 1.0 s on our
+clock (its quote at 0.1–0.9 s is fresh, age 8 ms, and simply has not moved: OKX **lagged** here, it was
+not stale); Coinbase crept up in steps (its ticker emits on trades, so between trades its age grows);
+Chainlink's value is 1.1–1.5 s old and belongs to a price from before the move. The microprice differs from
+the mid by the size imbalance: at 0.0 s the ask had 0.055 BTC against 7.686 on the bid, so the micro sits
+at the ask (65437.299). Polymarket's Up market did not move in this second (0.92 / 0.93).
+
+## 3. Coverage: how much of the day is usable
+
+![coverage](s0/coverage.png)
+
+| day | recorded h | all six venues clean | clean stretches | ≥ 15 min | longest |
+|---|---|---|---|---|---|
+| 11-13 | 3.0 | 2.85 h (95.1 %) | 5 | 3 | 60 min |
+| 11-14 | 24.0 | 23.66 h (98.6 %) | 76 | 29 | 119 min |
+| 11-15 | 14.0 | 12.91 h (92.2 %) | 30 | 16 | 60 min |
+
+"Six venues" = the proposed first set `bn_perp + bn_spot + okx + bybit + cb + chainlink` (§10). Per source on
+11-14: Binance perp 98.8 % clean (23 silences = 422 s, 39 stale buckets = 568 s), Binance spot 99.7 %, OKX
+99.5 %, Bybit 99.5 %, Coinbase 99.5 %, Hyperliquid 99.0 % (9 reconnects: venue-side 502s), PolyBolt
+Chainlink/TWAP/Pyth 99.5–99.6 %, RTDS Chainlink **79.0 %** (8 198 s of silence; the 20 s zombies plus the
+dead hours before the watchdog was deployed on the morning of 11-14).
+
+How to read the Gantt: the orange bars line up across sources at 03:00, 09:20, 18:00 — those are not
+venue outages, they are **our hour rotations and VPS deploys** (every source goes quiet for a few seconds at
+once). A cut that appears in one source only is that venue's. The grey RTDS blocks are the hours it was
+dead. The 11-15 chart ends at 14:00 because hours are parsed only once closed.
+
+note (skill 1, data quality): a desk never trusts a coverage number alone; it asks what the *closed*
+time looks like. Here the silence cuts are 5–20 s each, spread through the day, never clustered at the
+busy hours, so they do not bias a lead–lag estimate. The one thing that does cluster is the stale cut on
+Binance perp (next section).
+
+## 4. Staleness: the lag priors
+
+![staleness by hour](s0/staleness_hourly.png)
+![staleness quantiles](s0/staleness_quantiles.png)
+
+Pooled over 41 hours (ms):
+
+| source | n | p50 | p95 | worst-hour p99 | p01 | negative |
+|---|---|---|---|---|---|---|
+| Coinbase BTC-USD | 6.5 M | **58** | 126 | 535 | 48 | 0 |
+| Bybit perp | 1.3 M | **127** | 132 | 141 | 114 | 0 |
+| OKX perp | 5.7 M | **130** | 136 | 144 | 120 | 0 |
+| Binance perp | 106.7 M | **133** | 714 | 17 020 | 118 | 0 |
+| Pyth (PolyBolt) | 147 k | 154 | 160 | 188 | 143 | 0 |
+| Chainlink (RTDS) | 113 k | 309 | 448 | 521 | 146 | 0 |
+| Hyperliquid | 1.3 M | 364 | 510 | 1 398 | 281 | 0 |
+| Chainlink (PolyBolt) | 147 k | 1 163 | 1 740 | 2 081 | 724 | 0 |
+| TWAP60 (PolyBolt) | 147 k | 1 266 | 1 808 | 2 202 | 792 | 0 |
+
+Binance spot has no venue stamp on `bookTicker`, so no staleness; its lag will come from the lead–lag only.
+
+**What the numbers say.**
+- The three Asian perp venues are the same path: p50 127–133 ms, and OKX/Bybit are *tight* (p99 only
+  10 ms above p50). That is the physical Tokyo → Falkenstein transit. There is no time-of-day shape worth
+  modelling for them (the thick lines in the top panel are flat): $\ell_i$ for OKX and Bybit is a constant.
+- Coinbase is 58 ms (US East → Germany), p99 at the US open hours (14–17 UTC) 300–350 ms: a mild hour
+  shape, and its ticker is trade-driven so its *age* is what varies, not its transit.
+- Hyperliquid's 364 ms is its block time; expected, constant.
+- **Binance perp is not tight.** p50 133 ms but p95 714 ms, and three hours of 11-14 (14, 20, 21 UTC) have
+  p99 of 3.9 s, 17 s and 4.6 s. These are the hours with 160–183 k frames a minute on this one stream. At
+  those minutes the recorder's queue peaked at 1 400–1 800 frames (`feeds_health`), OKX on the same event
+  loop stayed at a p99 of 144 ms, and the `stale` rule closed 568 s of the day. So the delay is **after**
+  Binance emitted the frame and **specific to this socket**: the asyncio loop cannot drain 3 000 frames/s
+  of one connection plus everything else, and frames wait in the socket buffer before they are stamped.
+  This is our `L_feed`, not Binance's. It is the first concrete S0 result for the engine: the fastest stream
+  needs its own process (or a reader thread that stamps before the loop), and the stale cuts must stay in
+  the clean windows until then. Not fixed in this step; it is listed in §10.
+- The reference prices: PolyBolt's `ts` is the oracle's observation second, and the value reaches us a
+  median 1.16 s later (p01 0.72 s): that is the Chainlink aggregation + PolyBolt path, the number every
+  settlement forecast has to carry. Pyth through the same PolyBolt path is 154 ms: the two oracles differ by
+  a second in how fresh they are, which is why Pyth is in the venue set as a leading indicator of Chainlink.
+  RTDS Chainlink carries the identical values (0 of 457 005 same-second pairs differ beyond 1e-6) and
+  arrives 221 ms *after* PolyBolt at the median: PolyBolt is the feed to use; RTDS stays as the check.
+- No negative staleness anywhere: no venue clock runs ahead of ours. The clock-offset caveat from the plan
+  does not bite on these venues.
+
+note (skill 5, data staleness): a desk reads this table as three numbers per source: p50 = the lag to put in
+the model, p99 = how often the quote is unusable, the gap between them = whether the source needs a "stale,
+ignore" rule in the live engine. Here Binance perp needs that rule today; the others do not.
+
+## 5. Quote age and cross-venue gaps
+
+**Age at a random clean grid point** (11-14, ms): Binance perp p50 10 / p99 191; OKX 18 / 283; Binance spot
+27 / 558; Coinbase 61 / 791 (trade-driven ticker); Hyperliquid 71 / 759; Bybit 94 / 314 (its ticker is
+throttled to ~100 ms); Chainlink and TWAP 504 / 1 495 (once a second, so a uniform 0–1 s age: 14 % of grid
+points are > 1 s old); Pyth 514 / 955; **Polymarket 15m Up 874 / 67 800**: 47 % of grid points are more than
+1 s old, 13 % more than 5 s. The Polymarket book is a slow object compared with every BTC source; that is
+the asymmetry the whole nowcast rests on.
+
+![gaps](s0/gaps_day.png)
+
+Gap of each source to Binance perp's microprice, bp, on clean points of both (11-14; mean ± std; p01 / p99):
+
+| source | mean | std | p01 | p99 | reading |
+|---|---|---|---|---|---|
+| Binance spot | +4.42 | 0.64 | +2.9 | +5.9 | perp below spot: the perp–spot basis, funding negative that day |
+| OKX perp | −0.33 | 0.83 | −2.3 | +1.4 | same instrument, same basis |
+| Bybit perp | −0.17 | 0.87 | −2.5 | +1.7 | ″ |
+| Hyperliquid | −0.14 | 1.33 | −3.7 | +3.6 | wider: thinner book, 364 ms block time |
+| Coinbase BTC-USD | −4.32 | 1.31 | −6.8 | −1.4 | in USD; USDT/USD was 0.9991 → **+4.75 bp after the basis**, i.e. equal to Binance spot |
+| Chainlink | −4.42 | 2.11 | −9.2 | +1.8 | a USD spot index: equals Coinbase |
+| Pyth | −3.95 | 1.47 | −6.7 | +0.2 | ″, tighter (fresher) |
+| TWAP60 | −4.29 | 6.35 | −22 | +14 | a 60 s average: lags every move by ~30 s by construction |
+
+Two structural facts fall out, both needed for the filter's offsets $\mu_i$: (1) there are two price
+levels in the data, a USDT perp level and a USD spot level, 4–5 bp apart on 11-14, 6–7 bp on 11-13, 1–2 bp
+on 11-15 (the basis moves: it is a state variable, not a constant); (2) Coinbase, Chainlink and Pyth agree
+once the USDT/USD rate is applied, so the settlement source lives on the **USD spot** level, and the perp's
+lead must be read net of a basis that changes through the day (bottom panel: the USD sources drifted from
+−7 bp to 0 over 11-15's morning). The −6 bp Coinbase/Chainlink spike at 01:50 on 11-15 and Hyperliquid's +6
+bp spike at 08:40 on 11-14 are real one-minute dislocations, not data errors (all sources clean there).
+
+note (skill 5, basis and settlement currency): the market settles on a USD index while the fastest signal
+is a USDT perp. A nowcast that ignores the USDT/USD rate carries a bias of the size of today's basis, 4 bp,
+which at the ATM sensitivity of the plan (≈ 2.7 ¢ per bp at 5 min) is 10 ¢ of Polymarket price. The
+basis has to be a state of the filter, estimated live from Coinbase's USDT-USD book.
+
+## 6. A 10 s window, every source
+
+![example](s0/example_10s.png)
+
+The busiest 10 s of 11-15 (09:02:50 UTC, +50 bp in 8 s). What to look at, in order:
+1. At 2.0 s Binance **spot** (orange) moves first, the three perps 100–200 ms later, Coinbase and
+   Hyperliquid ~300 ms after that, Pyth 500 ms, Chainlink 1.5 s. At the big step at 7.7 s Bybit prints
+   first (its ticker reached us a bin earlier), then Binance perp and OKX together, Coinbase 100 ms later,
+   spot 300 ms later. The order is not fixed; it is what S2 measures properly.
+2. Chainlink (black) reaches only +13 bp of a +45 bp move after 2 s; its update rule (deviation threshold
+   and heartbeat) plus the 1.2 s path make it a smoothed, late picture. The 60 s TWAP (grey) sits at −14 bp
+   the whole time: with 50 s of the window's average still to come, that is where settlement risk lives.
+3. The Polymarket Up market (bottom): 0.92/0.93 → 0.93/0.94 at 2.3 s (0.3 s after the first BTC move
+   reached us) → 0.94/0.95 at 6.3 s → 0.95/0.96 at **7.7 s, the same bin as Binance's jump on our clock**.
+   Whoever moved that book saw the jump no later than we did, and we see Binance 130 ms late. The makers'
+   reaction time is at most our transit. That is the diagnosis of 11-11 ("takers ~1 s ahead") seen at 100 ms
+   resolution: part of it is simply that the VPS is in Germany.
+
+## 7. Anomalies, and what was dropped or clipped
+
+Counted on clean grid points (full table in `tables.md`):
+- Crossed or locked books: **0** on every venue, every day. Non-positive sizes: 0.
+- 100 ms moves > 30 bp on a fresh update: 0–5 per source per day, all during the same two bursts; > 100 bp:
+  one, on RTDS Chainlink (the first value after a dead hour; the window was closed anyway).
+- Prices outside ±2 % of Binance perp inside clean windows: 0.
+- Polymarket: 0 crossed; 91 401 of 860 133 grid points (11 %) have a one-sided book (bid 0 or ask 1.00),
+  all in the last minutes of windows where one side is certain: legal, kept, flagged by the `one_sided`
+  count. 96 of 96 windows on 11-14 have quotes.
+- The two Chainlink feeds agree exactly; `ts_price` went backwards 4 times on RTDS (replayed values after
+  reconnects, inside closed windows).
+- Reconnects on 11-14: RTDS 71 (the zombie subscription, every 10–40 min, exactly 20 s of silence each,
+  recovered by the watchdog; the snapshot after reconnect refills 59 s of prices, so 1 % of Chainlink
+  seconds are lost, but 20 s of activity trades per event are gone), Hyperliquid 17 (venue 502s), Coinbase 5,
+  Bybit 4, Deribit 4, PolyBolt 3 + 3, OKX 2.
+
+**Dropped, by rule, with the count visible:** PolyBolt/RTDS snapshot replays on (re)connect (they are
+values true a minute ago delivered now; keeping them would read as a 60 s staleness burst); rows with a
+null bid or ask (Bybit ticker deltas before the first full quote of an hour); the main recorder's reconnect
+marker rows in `spot_quotes`. **Forward-filled:** Bybit ticker deltas carry only changed fields, so bid/ask
+/sizes are filled from the last full value (a delta with a new bid and no ask means "ask unchanged").
+**Not clipped:** no price, size or staleness value was winsorised or capped anywhere; the clean windows close
+bad intervals instead, and every closed second carries its reason. **Carried:** each hour's first rows take
+the previous hour's last state; a source with no update for a whole hour (OKX on 11-15 13:00, not yet
+closed) is carried with its age growing, and its clean window says `no_data`.
+
+Known gaps in the tables themselves: `checks.md` pools only the hours parsed in that run, so 11-14 shows
+Binance perp bbo as 0/24 because its hours were parsed by the earlier (killed) run; the Polymarket row of the
+grid has no sizes (the `best_bid_ask` event carries none; the replayed book does, D-035) and so no
+microprice yet.
+
+## 8. First hints for the model (a teaser, not a result)
+
+Correlation of 100 ms log-returns of each source with Binance perp's, at lags −2 … +2 s, on the clean
+intersection of the six venues (11-14; S2 does this properly with Hayashi–Yoshida on event times):
+
+| source | best lag | corr at best | corr at 0 | Σ corr, source later | Σ corr, source earlier |
+|---|---|---|---|---|---|
+| OKX perp | 0 | 0.66 | 0.66 | 0.27 | **0.49** |
+| Binance spot | 0 | 0.65 | 0.65 | 0.51 | 0.43 |
+| Coinbase | 0 | 0.62 | 0.62 | 0.56 | 0.50 |
+| Bybit | 0 | 0.44 | 0.44 | 0.67 | 0.38 |
+| Hyperliquid | +800 ms | 0.19 | 0.11 | 1.37 | 0.10 |
+| Pyth | +800 ms | 0.12 | 0.11 | 1.26 | 0.12 |
+| Chainlink | +1 900 ms | 0.09 | 0.09 | 0.74 | 0.05 |
+| RTDS Chainlink | +2 000 ms | 0.07 | 0.03 | 0.41 | 0.03 |
+
+Readings, each to be tested, none to be believed yet:
+- The four fast venues move **within the same 100 ms bin** (peak at lag 0, 0.44–0.66). Only 40 % of the
+  100 ms variance is shared: the rest is bid–ask bounce, tick size and sub-bin lags. The lead–lag we are
+  after is *inside* the bin, which is exactly why S2 needs event-time methods.
+- The asymmetry of the sums is the first lead–lag hint: OKX's earlier returns explain Binance perp's
+  (0.49 vs 0.27, same sign on all three days) — on **our** clock OKX arrives before Binance perp. Given
+  §4, part of that is Binance's socket queueing on our side. Bybit is the other way (lags). Binance spot and
+  Coinbase roughly symmetric.
+- Hyperliquid, Pyth: ~0.8 s behind; Chainlink: 1.9 s; RTDS 2.0 s. For the filter these are the first $\ell_i$:
+  $\ell_{\text{okx}} \approx \ell_{\text{bybit}} \approx 0.13$ s transit, $\ell_{\text{pyth}} \approx 0.8$ s,
+  $\ell_{\text{chainlink}} \approx 1.9$ s on top of the 1.2 s path. The Chainlink lag is the one that
+  pays: it is the settlement source, and the plan's §3.4 forecast of it starts from "Chainlink = USD spot
+  level, 1.9 s ago, smoothed".
+
+## 9. What to look at, as a learner (the checklist I used)
+
+For every feed, in this order, before any modelling:
+1. **Two stamps or one?** If the venue sends no timestamp (Binance spot `bookTicker`), you can never
+   separate "the venue was late" from "the market was quiet". Prefer streams with a stamp.
+2. **Staleness p50 vs p99.** p50 is physics (distance), p99 is plumbing (queues). A source whose p99 is far
+   above its p50 (Binance perp here) will give you phantom "leads" from the other venues in busy minutes.
+3. **Negative staleness** = a clock problem. None here, but check it on every new venue.
+4. **Age distribution on the grid.** It tells you the cadence: Chainlink uniform 0–1 s (clocked), Coinbase
+   trade-driven, Polymarket seconds to minutes. A model must weight a quote by its age, not by its venue name.
+5. **Cuts that line up across sources** are yours (rotations, deploys); cuts in one source are the venue's.
+6. **Gaps between sources**: a constant offset is a unit or basis (USD vs USDT, perp vs spot); a slowly
+   drifting one is a state variable; spikes with all sources clean are real dislocations and are the most
+   informative minutes of the day.
+7. **A single busy window on the grid, by eye.** Who moves first, who stair-steps, who smooths. The 10 s
+   chart above is worth more than the correlation table for forming the hypotheses S2 will test.
+8. **Count what you dropped** and make sure the count is in the output. "Clean" without a count is a claim.
+
+## 10. Checkpoint for Yehor, and next steps
+
+**Proposed first venue set for S1 (the filter):** `bn_perp`, `bn_spot`, `okx`, `bybit`, `cb` (with
+`usdt` for the basis), `chainlink`, `pyth`. Reasons: the four fast venues are the information; Coinbase
+and Pyth give the USD level and a 1 s-fresher view of the settlement source; Chainlink is the target's own
+input. Left out of the first set: Hyperliquid (364 ms block time, wider gaps, 17 reconnects; add later as a
+test of "does a slower venue still carry information"), TWAP60 (a derived series we can compute ourselves
+from Chainlink and must forecast, not observe), RTDS Chainlink (identical values, later).
+
+**Decide:** (a) the set above, or a change to it; (b) whether the Binance perp stale cuts (568 s on 11-14)
+are acceptable as excluded time until the recorder fix, or whether the fix comes before S1.
+
+**Next:**
+1. Recorder: move `binance_perp_bbo` to its own process (or stamp in a reader thread) and add the event-loop
+   lag to `feeds_health` as the main recorder has; re-measure the p99 (target: tight like OKX). RTDS: lower
+   `idle_s` to 10 s so a zombie costs 10 s, not 20.
+2. S1 (11-17 → 19): fit $r_i^2$, $\ell_i$, $\mu_i$ on the clean intersection, with the basis as a state;
+   first innovation diagnostics by hour and by vol tercile.
+3. Add the 15m book's sizes (microprice) to the grid from the replayed book once D-037's per-day artifacts
+   land in the refresh.
+4. Rerun this note daily (`polymm-feeds s0 --days …`); the hour-of-day shapes need a week before they mean
+   anything, and a weekend and a macro release before the stale bands are final.

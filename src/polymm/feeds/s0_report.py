@@ -255,10 +255,12 @@ def plot_gaps(series: pl.DataFrame, out: Path) -> None:
     fig.tight_layout(); fig.savefig(out / "gaps_day.png", dpi=130); plt.close(fig)
 
 
-def anomalies(root: Path, days: list[str]) -> pl.DataFrame:
-    """Things that should not happen, counted on the grid: crossed or locked books, non-positive
-    sizes, 100 ms moves above 30 bp (on a fresh update), prices outside ±2 % of Binance perp,
-    Polymarket quotes outside (0, 1), Chainlink (PolyBolt) vs Chainlink (RTDS) disagreement."""
+def anomalies(root: Path, ws: pl.DataFrame, days: list[str]) -> pl.DataFrame:
+    """Things that should not happen, counted on the grid inside the source's clean windows:
+    crossed or locked books, non-positive sizes, 100 ms moves above 30 bp (on a fresh update),
+    prices outside ±2 % of Binance perp, Polymarket one-sided books (bid 0 or ask 1: legal,
+    counted, not an error) and crossed ones, Chainlink (PolyBolt) vs Chainlink (RTDS) disagreement
+    beyond float noise."""
     rows = []
     for d in days:
         need = []
@@ -267,10 +269,11 @@ def anomalies(root: Path, days: list[str]) -> pl.DataFrame:
         for r in REFS:
             need += [f"{r}_px", f"{r}_ts_price", f"{r}_ts_recv"]
         need += ["pm_bid", "pm_ask", "win"]
-        g = read_day(root, d, need)
-        if not g.height:
+        g0 = read_day(root, d, need)
+        if not g0.height:
             continue
         for s in SOURCES:
+            g = g0.filter(_clean_mask(ws, [s, "bn_perp"], g0["t"]))
             b, a, bs, as_ = (pl.col(f"{s}_{c}") for c in ("bid", "ask", "bid_sz", "ask_sz"))
             fresh = pl.col(f"{s}_ts_recv").diff() > 0  # a new update landed in this bin
             ret = (pl.col(f"{s}_micro") / pl.col(f"{s}_micro").shift(1) - 1).abs() * 1e4
@@ -281,6 +284,7 @@ def anomalies(root: Path, days: list[str]) -> pl.DataFrame:
                 pl.col(f"{s}_ts_recv").diff().filter(pl.col(f"{s}_ts_recv").diff() > 0).count().alias("bins_with_update"))
             rows.append({"day": d, "source": s, **x.row(0, named=True)})
         for r in REFS:
+            g = g0.filter(_clean_mask(ws, [r, "bn_perp"], g0["t"]))
             fresh = pl.col(f"{r}_ts_recv").diff() > 0
             ret = (pl.col(f"{r}_px") / pl.col(f"{r}_px").shift(1) - 1).abs() * 1e4
             x = g.select((fresh & (ret > 30)).sum().alias("jumps_gt_30bp_100ms"), (fresh & (ret > 100)).sum().alias("jumps_gt_100bp_100ms"),
@@ -289,14 +293,16 @@ def anomalies(root: Path, days: list[str]) -> pl.DataFrame:
                          # ts_price going backwards: a replayed or reordered value
                          (pl.col(f"{r}_ts_price").diff() < 0).sum().alias("ts_price_backwards"))
             rows.append({"day": d, "source": r, **x.row(0, named=True)})
-        pm = g.select(((pl.col("pm_bid") <= 0) | (pl.col("pm_ask") >= 1) | (pl.col("pm_bid") >= pl.col("pm_ask"))).sum().alias("crossed_or_locked"),
+        g = g0
+        pm = g.select((pl.col("pm_bid") >= pl.col("pm_ask")).sum().alias("crossed_or_locked"),
+                      ((pl.col("pm_bid") <= 0) | (pl.col("pm_ask") >= 1)).sum().alias("one_sided_bins"),
                       pl.col("win").n_unique().alias("windows"), pl.col("win").filter(pl.col("pm_bid").is_not_null()).n_unique().alias("windows_with_quotes"))
         rows.append({"day": d, "source": "pm", **pm.row(0, named=True)})
-        # the two Chainlink feeds: same ts_price → same value?
+        # the two Chainlink feeds: same ts_price → same value (beyond float noise)?
         both = g.filter(pl.col("chainlink_ts_price").is_not_null() & pl.col("rtds_chainlink_ts_price").is_not_null() & (pl.col("chainlink_ts_price") == pl.col("rtds_chainlink_ts_price")))
         if both.height:
             rows.append({"day": d, "source": "chainlink_vs_rtds", "bins_same_ts_price": both.height,
-                         "value_differs": int((both["chainlink_px"] != both["rtds_chainlink_px"]).sum()),
+                         "value_differs": int(((both["chainlink_px"] - both["rtds_chainlink_px"]).abs() > 1e-6).sum()),
                          "rtds_minus_polybolt_recv_ms_p50": round(float(((both["rtds_chainlink_ts_recv"] - both["chainlink_ts_recv"]) / 1e6).quantile(0.5)), 0)})
     return pl.DataFrame(rows, infer_schema_length=None)
 
@@ -435,7 +441,7 @@ def _md(df: pl.DataFrame) -> str:
     cols = df.columns
     L = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for r in df.iter_rows():
-        L.append("| " + " | ".join("" if v is None else (f"{v:.4g}" if isinstance(v, float) else str(v)) for v in r) + " |")
+        L.append("| " + " | ".join("" if v is None else (f"{v:.8g}" if isinstance(v, float) else str(v)) for v in r) + " |")
     return "\n".join(L) + "\n"
 
 
@@ -467,7 +473,7 @@ def run(root: Path, days: list[str], out: Path, example: str | None = None) -> P
     gaps, series = gaps_table(root, ws, days)
     md += ["## Gaps to Binance perp microprice (bp, clean points of both)", _md(gaps)]
     plot_gaps(series, out)
-    an = anomalies(root, days)
+    an = anomalies(root, ws, days)
     md += ["## Anomaly counts", _md(an)]
     ll = leadlag_teaser(root, ws, days)
     md += ["## Lead–lag teaser (100 ms return correlation vs Binance perp; + = source lags)", _md(ll)]

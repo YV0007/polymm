@@ -495,6 +495,45 @@ def fair_ab_section(runs: dict[str, Path], diags: dict[str, Path]) -> tuple[dict
     return {"sim_fair_ab": rows, "sim_fair_ab_oracles": orc}, kp, []
 
 
+def nowcast_s0_section(s0_root: Path) -> tuple[dict, dict, list[dict]]:
+    """S0 of the nowcast plan (D-044): the joint 100 ms clock. Reads research/s0/*.csv written by
+    `polymm-feeds s0`; never recomputes. Headline: how much of the day the first venue set is clean
+    together, and each source's staleness p50 / worst-hour p99 (the lag priors)."""
+    import csv
+
+    def rows(name):
+        f = s0_root / f"{name}.csv"
+        if not f.exists():
+            return []
+        out = []
+        for r in csv.DictReader(f.open()):
+            o = {}
+            for k, v in r.items():
+                try:
+                    o[k] = float(v) if v not in ("", None) and k not in ("day", "source", "sources", "reason") else (v or None)
+                except ValueError:
+                    o[k] = v
+            out.append(o)
+        return out
+
+    st, inter, cov, ll, an = rows("staleness_pooled"), rows("intersection"), rows("coverage"), rows("leadlag_teaser"), rows("anomalies")
+    full = [r for r in inter if r.get("recorded_h", 0) >= 23.5]
+    last = (full or inter)[-1] if inter else {}
+    perp = next((r for r in st if r["source"] == "bn_perp"), {})
+    cl = next((r for r in st if r["source"] == "chainlink"), {})
+    kpis = {"s0_days_on_grid": len({r["day"] for r in cov}), "s0_six_clean_pct": last.get("all_clean_pct_of_recorded"),
+            "s0_six_longest_min": last.get("longest_min"), "s0_bn_perp_p50_ms": perp.get("p50_ms"), "s0_bn_perp_p99_worst_ms": perp.get("p99_worst_hour_ms"),
+            "s0_chainlink_p50_ms": cl.get("p50_ms")}
+    crossed = sum(r.get("crossed_or_locked") or 0 for r in an if r["source"] != "pm")
+    chk = []
+    if st:
+        chk.append({"area": "feeds", "check": "no crossed or locked books on any venue (clean grid points)", "result": f"{int(crossed)} crossed", "ok": crossed == 0})
+        chk.append({"area": "feeds", "check": "no venue clock ahead of ours (negative staleness share)", "result": f"max {max(r.get('neg_share') or 0 for r in st):.4f}", "ok": max(r.get("neg_share") or 0 for r in st) < 0.001})
+    if last:
+        chk.append({"area": "feeds", "check": f"first venue set clean together ≥ 90 % of the last full day ({last.get('day')})", "result": f"{last.get('all_clean_pct_of_recorded')} %", "ok": (last.get("all_clean_pct_of_recorded") or 0) >= 90})
+    return {"s0_staleness": st, "s0_intersection": inter, "s0_coverage": cov, "s0_leadlag": ll}, kpis, chk
+
+
 def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict[str, Path], tests: bool = True,
           q_root: Path = Path("reports/queue"), rw_root: Path = Path("reports/rewards"), sim_root: Path = Path("reports/sim"), diag_root: Path = Path("reports/sim_diag")) -> dict:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -577,6 +616,9 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
                                           {"sim_diag": diag_root, "sim_diag_ev": diag_root.parent / "sim_diag_ev"})
     kpis.update(ab_kpis)
     kpis.update(mm_benchmark(sim_root))
+    n_data, n_kpis, n_chk = nowcast_s0_section(repo / "research" / "s0")
+    kpis.update(n_kpis)
+    chk += n_chk
     rec = recorder_health(data_dirs)
     chk += recorder_checks(rec)
     chk.append({"area": "code", "check": "test suite", "result": t["summary"], "ok": bool(t["passed"]) and not t["failed"]})
@@ -611,6 +653,7 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
         **r_data,
         **s_data,
         **g_data,
+        **n_data,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")

@@ -386,6 +386,7 @@ VPS (Hetzner, fsn1)                                   Hetzner Object Storage  po
  polymm-feeds.service  12 external WS + 3 REST polls    │ events/ spot/ reference/ backfill/        │
    → feeds/raw/<feed>/dt=/hour=/frames-*.jsonl.zst      │ feeds/raw/<feed>/dt=/hour=/               │
    → feeds/tables/feeds_health/                         │ feeds/tables/<table>/dt=/hour=/part-*.parquet│
+                                                        │ feeds/tables/grid_100ms|feeds_clean_windows|… │
  polymm-feeds-parse.timer   00:20 UTC, yesterday        │ feeds/checks/dt=/checks.{json,md}         │
    → feeds/tables/<28 tables>/dt=/hour=/part-<feed>.parquet   each partition + .uploaded.json      │
    → feeds/checks/dt=/checks.{json,md}                  └──────────────────────────────────────────┘
@@ -401,7 +402,17 @@ VPS (Hetzner, fsn1)                                   Hetzner Object Storage  po
   live. A parser bug costs a re-parse, not data. Same line format as the main recorder. A feed
   that sends no frame for `idle_s` (60 s; RTDS 20 s) is reconnected: RTDS kept sockets open
   but silent for 60–90 min at a time on the first night.
-- **Daily parse** runs hour by hour (biggest hour ~200 MB in memory, flat), writes
+- **S0 tables (D-044)**, built by the daily parse after the hour tables: `feeds/tables/grid_100ms/dt=/hour=/`
+  (36 000 rows an hour: every top-of-book source's last update at or before each 100 ms grid point on our
+  receive clock, both stamps kept, bid/ask/sizes/microprice; the four reference prices; Coinbase USDT-USD;
+  the Polymarket BTC 15m Up top of book of the window containing $t$), `feeds/tables/feeds_clean_windows/dt=/`
+  (per source, $[t_0, t_1)$ clean or closed with a reason: reconnect, silence, seq, stale, no_data, short) and
+  `feeds/tables/feeds_staleness/dt=/` (per source × hour quantiles of `ts_recv − ts_venue`). Every nowcast test
+  runs on the intersection of the clean windows of its sources. `polymm-feeds grid --date D` rebuilds a day,
+  `polymm-feeds s0 --days …` writes the S0 report tables and charts (`research/s0_grid.md`).
+- **Daily parse** runs hour by hour and streams rows to the Parquet writer every 300 000 rows (peak ~230 MB on
+  a 5 M-line hour; the first version held an hour as tuples and was OOM-killed on 11-15), skips hours still
+  open, writes
   `parser_version` into every file's metadata and re-parses a day when the version changes
   (`--force` for everything). `checks.md` per day: lines, rows, parse errors, reconnects, sequence
   gaps (Binance `pu`/`U` chains, Bybit `u`, OKX `seqId`, Coinbase heartbeat), staleness
