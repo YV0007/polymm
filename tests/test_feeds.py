@@ -288,3 +288,150 @@ def test_idle_watchdog_reconnects_a_silent_socket():
     markers = [i for i in items if i[3] == RECONNECT]
     assert len(frames) == connects and len(markers) >= 1
     assert frames[0][2] == 1 and frames[1][2] == 2  # conn_id advances on each reconnect
+
+
+# ---- S0 grid (D-044) ------------------------------------------------------------------------
+
+
+def _h(day, hour):
+    from polymm.feeds.grid import hour_start_ns
+
+    return hour_start_ns(day, hour)
+
+
+def _write(root, layer, table, day, hour, name, df):
+    import polars as pl
+
+    d = root / layer / table / f"dt={day}" / f"hour={hour}"
+    d.mkdir(parents=True, exist_ok=True)
+    df.write_parquet(d / f"{name}.parquet")
+
+
+def _grid_fixture(root):
+    """Two hours (03, 04) of synthetic data: Binance perp with a 7 s silence and a reconnect,
+    OKX with a sequence gap, Chainlink with a snapshot replay, spot quotes with the main
+    recorder's reconnect marker, two 15m windows of Polymarket top of book."""
+    import polars as pl
+
+    day, NS = "2026-11-14", 1_000_000_000
+    t3, t4 = _h(day, "03"), _h(day, "04")
+    # perp: one update every 50 ms for the hour, except a 7 s hole at +600 s; a reconnect at +1800 s
+    ts = list(range(t3, t3 + 600 * NS, 50_000_000)) + list(range(t3 + 607 * NS, t4, 50_000_000))
+    perp = pl.DataFrame({"ts_recv": ts}).with_columns(
+        (pl.col("ts_recv") - 130_000_000).alias("ts_venue"), pl.int_range(0, len(ts)).alias("update_id"),
+        pl.lit(100_000.0).alias("bid"), pl.lit(1.5).alias("bid_qty"), pl.lit(100_001.0).alias("ask"), pl.lit(0.5).alias("ask_qty"),
+        pl.when(pl.col("ts_recv") < t3 + 1800 * NS).then(1).otherwise(2).cast(pl.Int32).alias("conn_id"))
+    perp = perp.with_columns(pl.lit(None, pl.Int64).alias("ts_tx")).select("ts_recv", "conn_id", "ts_venue", "ts_tx", "update_id", "bid", "bid_qty", "ask", "ask_qty")
+    _write(root, "feeds/tables", "binance_perp_bbo", day, "03", "part-binance_perp_bbo", perp)
+    _write(root, "feeds/tables", "feeds_reconnects", day, "03", "part-binance_perp_bbo",
+           pl.DataFrame({"ts_recv": [t3 + 1800 * NS - 1], "conn_id": [1], "feed": ["binance_perp_bbo"]}, schema={"ts_recv": pl.Int64, "conn_id": pl.Int32, "feed": pl.String}))
+    # hour 04: perp only in the first 10 minutes, then nothing (silence to the hour end)
+    ts4 = list(range(t4, t4 + 600 * NS, 100_000_000))
+    perp4 = perp.head(len(ts4)).with_columns(pl.Series("ts_recv", ts4), pl.Series("ts_venue", [t - 130_000_000 for t in ts4]), pl.lit(2, pl.Int32).alias("conn_id"),
+                                             pl.lit(100_010.0).alias("bid"), pl.lit(100_011.0).alias("ask"))
+    _write(root, "feeds/tables", "binance_perp_bbo", day, "04", "part-binance_perp_bbo", perp4)
+    # okx: 1 update / s, seq jumps back once at +100 s
+    tso = list(range(t3, t4, NS))
+    seq = list(range(len(tso)))
+    seq[100] = 50
+    okx = pl.DataFrame({"ts_recv": tso, "conn_id": [1] * len(tso), "ts_venue": [t - 128_000_000 for t in tso], "inst": ["BTC-USDT-SWAP"] * len(tso),
+                        "seq_id": seq, "bid": [99_990.0] * len(tso), "bid_sz": [10.0] * len(tso), "bid_n": [3] * len(tso), "ask": [99_991.0] * len(tso),
+                        "ask_sz": [10.0] * len(tso), "ask_n": [2] * len(tso)}, schema_overrides={"conn_id": pl.Int32})
+    _write(root, "feeds/tables", "okx_bbo", day, "03", "part-okx", okx)
+    # chainlink 1/s, plus a 59-row snapshot replay at +30 s (must not count as staleness)
+    tsc = list(range(t3, t4, NS))
+    cl = pl.DataFrame({"ts_recv": tsc, "conn_id": [1] * len(tsc), "source": ["chainlink"] * len(tsc), "ts_venue": [t - 1_200_000_000 for t in tsc],
+                       "ts_price": [t - 1_200_000_000 for t in tsc], "value": [100_000.5] * len(tsc), "seq": list(range(len(tsc))), "snapshot": [False] * len(tsc)},
+                      schema_overrides={"conn_id": pl.Int32})
+    snap = cl.head(59).with_columns(pl.lit(t3 + 30 * NS).alias("ts_recv"), pl.lit(True).alias("snapshot"))
+    _write(root, "feeds/tables", "poly_reference_price", day, "03", "part-polybolt", pl.concat([cl, snap]))
+    # spot quotes with a reconnect marker row (symbol "")
+    tss = list(range(t3, t4, 200_000_000))
+    sp = pl.DataFrame({"ts_recv_ns": tss, "symbol": ["BTCUSDT"] * len(tss), "update_id": list(range(len(tss))), "bid": [99_995.0] * len(tss),
+                       "bid_qty": [2.0] * len(tss), "ask": [99_996.0] * len(tss), "ask_qty": [2.0] * len(tss), "conn_id": [1] * len(tss)}, schema_overrides={"conn_id": pl.Int32})
+    marker = pl.DataFrame({"ts_recv_ns": [t3 + 900 * NS + 1], "symbol": [""], "update_id": [None], "bid": [None], "bid_qty": [None], "ask": [None], "ask_qty": [None], "conn_id": [1]},
+                          schema=sp.schema)
+    _write(root, "spot", "spot_quotes", day, "03", "part-1", pl.concat([sp, marker]))
+    # polymarket: two windows, Up tokens A (03:00) and B (03:15); B's first quote at 03:15:05
+    w0 = (t3 // NS)
+    ref = pl.DataFrame({"fetched_at_ns": [t3] * 2, "action": ["subscribe"] * 2, "family": ["btc_15m"] * 2, "event_slug": ["e"] * 2,
+                        "market_slug": [f"btc-updown-15m-{w0}", f"btc-updown-15m-{w0 + 900}"], "question": ["q"] * 2, "condition_id": ["c1", "c2"],
+                        "asset_id": ["A", "B"], "outcome": ["Up", "Up"], "start_date": [""] * 2, "end_date": [""] * 2})
+    (root / "reference" / "markets" / f"dt={day}" / "hour=03").mkdir(parents=True)
+    ref.write_parquet(root / "reference" / "markets" / f"dt={day}" / "hour=03" / "part.parquet")
+    tob = pl.DataFrame({"ts_recv_ns": [t3 + 2 * NS, t3 + 400 * NS, t3 + 905 * NS], "ts_exch_ms": [0, 0, 0], "asset_id": ["A", "A", "B"],
+                        "condition_id": ["c1", "c1", "c2"], "best_bid": [0.50, 0.52, 0.40], "best_ask": [0.52, 0.53, 0.42], "spread": [0.02, 0.01, 0.02], "conn_id": [1, 1, 1]},
+                       schema_overrides={"conn_id": pl.Int32})
+    _write(root, "events", "tob", day, "03", "part-1", tob)
+    return day
+
+
+def test_grid_rows_carry_and_polymarket_windows(tmp_path):
+    import polars as pl
+
+    from polymm.feeds.grid import TABLE, build_day
+
+    day = _grid_fixture(tmp_path)
+    r = build_day(tmp_path, day)
+    assert r["hours_built"] == ["03", "04"]
+    g3 = pl.read_parquet(tmp_path / "feeds" / "tables" / TABLE / f"dt={day}" / "hour=03" / "part-grid.parquet")
+    g4 = pl.read_parquet(tmp_path / "feeds" / "tables" / TABLE / f"dt={day}" / "hour=04" / "part-grid.parquet")
+    assert g3.height == 36_000 and g4.height == 36_000
+    NS = 1_000_000_000
+    t3 = _h(day, "03")
+    # a value is known at the grid point at or after its receive stamp, never before
+    row = g3.filter(pl.col("t") == t3 + 100_000_000).row(0, named=True)
+    assert row["bn_perp_bid"] == 100_000.0 and row["bn_perp_ts_recv"] == t3 + 100_000_000
+    # microprice = (ask·bid_sz + bid·ask_sz)/(bid_sz+ask_sz) = (100001·1.5 + 100000·0.5)/2
+    assert abs(row["bn_perp_micro"] - 100_000.75) < 1e-9
+    # inside the 7 s silence the last quote stands and its age grows (no interpolation)
+    hole = g3.filter((pl.col("t") > t3 + 601 * NS) & (pl.col("t") < t3 + 606 * NS))
+    assert hole["bn_perp_ts_recv"].n_unique() == 1 and hole["bn_perp_bid"].unique().to_list() == [100_000.0]
+    # chainlink: snapshot rows are dropped; the live value is there
+    assert row["chainlink_px"] == 100_000.5
+    # polymarket: window A's quote never leaks into window B; B is null until its first quote
+    a_end = g3.filter(pl.col("t") == t3 + 899 * NS).row(0, named=True)
+    b_start = g3.filter(pl.col("t") == t3 + 901 * NS).row(0, named=True)
+    b_live = g3.filter(pl.col("t") == t3 + 910 * NS).row(0, named=True)
+    assert a_end["pm_bid"] == 0.52 and b_start["pm_bid"] is None and b_live["pm_bid"] == 0.40
+    # carry: hour 04's first row starts from hour 03's last perp quote (updated within 100 ms anyway),
+    # okx (no data in hour 04 at all) is carried from 03 for the whole hour
+    assert g4.row(0, named=True)["okx_bid"] == 99_990.0 and g4.tail(1).row(0, named=True)["okx_bid"] == 99_990.0
+    assert g4.row(0, named=True)["bn_perp_bid"] == 100_010.0
+    # second run skips both hours; force rebuilds
+    assert build_day(tmp_path, day)["hours_built"] == []
+    assert build_day(tmp_path, day, hours=["04"], force=True)["hours_built"] == ["04"]
+
+
+def test_grid_clean_windows_and_staleness(tmp_path):
+    import polars as pl
+
+    from polymm.feeds.grid import build_day
+
+    day = _grid_fixture(tmp_path)
+    build_day(tmp_path, day)
+    NS = 1_000_000_000
+    t3, t4 = _h(day, "03"), _h(day, "04")
+    ws = pl.read_parquet(tmp_path / "feeds" / "tables" / "feeds_clean_windows" / f"dt={day}" / "part-day.parquet")
+    perp = ws.filter(pl.col("source") == "bn_perp").sort("t0")
+    reasons = perp.filter(~pl.col("clean"))["reason"].to_list()
+    assert "silence" in reasons and "reconnect" in reasons
+    sil = perp.filter(pl.col("reason") == "silence").row(0, named=True)
+    assert sil["t0"] == t3 + 600 * NS - 50_000_000 and sil["t1"] == t3 + 607 * NS
+    rec = perp.filter(pl.col("reason") == "reconnect").row(0, named=True)
+    assert rec["t0"] == t3 + 1800 * NS - 1 and rec["t1"] == t3 + 1800 * NS + 2 * NS  # warm-up after the first new frame
+    # the clean window before the silence is one piece; the hour-04 silence runs to the hour end
+    assert perp.filter(pl.col("clean"))["n_updates"].sum() + perp.filter(~pl.col("clean"))["n_updates"].sum() == 71_860 + 6_000  # 50 ms updates: 600 s·20 + 2 993 s·20, then hour 04's 100 ms ones
+    last = perp.tail(1).row(0, named=True)
+    assert last["reason"] == "silence" and last["t1"] == t4 + 3600 * NS
+    okx = ws.filter((pl.col("source") == "okx") & (pl.col("reason") == "seq"))
+    assert okx.height == 1 and okx["t0"][0] == t3 + 99 * NS and okx["t1"][0] == t3 + 100 * NS
+    spot = ws.filter((pl.col("source") == "bn_spot") & (pl.col("reason") == "reconnect"))
+    assert spot.height == 1 and spot["t0"][0] == t3 + 900 * NS + 1
+    # a source with no data at all in an hour is one closed "no_data" interval
+    assert ws.filter((pl.col("source") == "okx") & (pl.col("t0") == t4))["reason"].to_list() == ["no_data"]
+    st = pl.read_parquet(tmp_path / "feeds" / "tables" / "feeds_staleness" / f"dt={day}" / "part-day.parquet")
+    p = st.filter((pl.col("source") == "bn_perp") & (pl.col("hour") == 3)).row(0, named=True)
+    assert abs(p["p50"] - 130.0) < 1e-6 and p["n"] == 71_860 and p["neg_share"] == 0.0
+    assert st.filter(pl.col("source") == "chainlink")["p50"][0] == 1200.0  # snapshot replay excluded
+    assert "bn_spot" not in st["source"].to_list()  # no venue stamp, no staleness

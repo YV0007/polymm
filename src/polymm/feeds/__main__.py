@@ -1,7 +1,8 @@
 """`polymm-feeds`: the external-feeds pipeline (D-042).
 
   polymm-feeds record  [-c config.yaml] [--feeds a,b]        24/7 on the VPS, raw only
-  polymm-feeds parse   [--date YYYY-MM-DD|yesterday] [--force] [--feeds a,b]
+  polymm-feeds parse   [--date YYYY-MM-DD|yesterday] [--force] [--feeds a,b]   then the 100 ms grid (D-044)
+  polymm-feeds grid    [--date YYYY-MM-DD|yesterday] [--hours 03,04] [--force]
   polymm-feeds upload  [--root data] [--layers ...] [--prune-days N] [--dry]
   polymm-feeds fetch   --prefix feeds/tables/binance_perp_bbo/dt=2026-11-20 [--prefix ...] [--root data]
   polymm-feeds calendar [--from D --to D]
@@ -30,6 +31,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--date", default="yesterday")
     p.add_argument("--feeds", default=None)
     p.add_argument("--force", action="store_true")
+    g = sub.add_parser("grid")
+    g.add_argument("--date", default="yesterday")
+    g.add_argument("--hours", default=None, help="comma list of HH; default every parsed hour")
+    g.add_argument("--force", action="store_true")
     u = sub.add_parser("upload")
     u.add_argument("--root", default=None, help="data root; default the config's data dir")
     u.add_argument("--layers", default=None, help="comma list; default raw,events,spot,reference,backfill,feeds")
@@ -62,6 +67,20 @@ def main(argv: list[str] | None = None) -> None:
         chk = parse_day(data / "feeds", day, a.feeds.split(",") if a.feeds else None, a.force)
         print((data / "feeds" / "checks" / f"dt={day}" / "checks.md").read_text())
         print(f"{chk['seconds']} s")
+        from .grid import build_day
+
+        # Why after the parse, in the same run: the grid reads the hour tables just written;
+        # a grid failure must not mark the parse failed (the tables are the valuable part)
+        try:
+            print(build_day(data, day))
+        except Exception:
+            logging.getLogger(__name__).exception("grid %s failed", day)
+    elif a.cmd == "grid":
+        from .grid import build_day
+        from .parse import yesterday
+
+        day = yesterday() if a.date == "yesterday" else a.date
+        print(build_day(data, day, a.hours.split(",") if a.hours else None, a.force))
     elif a.cmd == "upload":
         from .upload import DEFAULT_LAYERS, run_upload
 
