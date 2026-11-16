@@ -9,6 +9,10 @@ Every number here is in `research/s0/tables.md` (and `*.csv`); the charts are `r
 (11-13: 3 h, 11-14: 24 h, 11-15: 14 h). That is three partial weekdays; no weekend, no macro release, no
 large liquidation cascade. Everything below is **provisional** and will be rerun as days accumulate.
 
+**Rerun 2026-11-16** with 11-15 complete (51 hours) and Binance spot venue times reconstructed from the depth
+stream's update IDs (D-047): §4's staleness table and §8's lead–lag are updated to that run; the other sections
+quote the first 41-hour run. `tables.md` and the CSVs always hold the latest numbers.
+
 ## 0. In one paragraph
 
 Every venue now sits on one 100 ms receive clock with both stamps kept, so "what did we know at $t$" is a
@@ -121,21 +125,27 @@ Binance perp (next section).
 ![staleness by hour](s0/staleness_hourly.png)
 ![staleness quantiles](s0/staleness_quantiles.png)
 
-Pooled over 41 hours (ms):
+Pooled over 51 hours (11-13 21:00 → 11-15 24:00; ms):
 
 | source | n | p50 | p95 | worst-hour p99 | p01 | negative |
 |---|---|---|---|---|---|---|
-| Coinbase BTC-USD | 6.5 M | **58** | 126 | 535 | 48 | 0 |
-| Bybit perp | 1.3 M | **127** | 132 | 141 | 114 | 0 |
-| OKX perp | 5.7 M | **130** | 136 | 144 | 120 | 0 |
-| Binance perp | 106.7 M | **133** | 714 | 17 020 | 118 | 0 |
-| Pyth (PolyBolt) | 147 k | 154 | 160 | 188 | 143 | 0 |
-| Chainlink (RTDS) | 113 k | 309 | 448 | 521 | 146 | 0 |
-| Hyperliquid | 1.3 M | 364 | 510 | 1 398 | 281 | 0 |
-| Chainlink (PolyBolt) | 147 k | 1 163 | 1 740 | 2 081 | 724 | 0 |
-| TWAP60 (PolyBolt) | 147 k | 1 266 | 1 808 | 2 202 | 792 | 0 |
+| Coinbase BTC-USD | 8.7 M | **57** | 114 | 535 | 48 | 0 |
+| Bybit perp | 1.6 M | **126** | 130 | 141 | 114 | 0 |
+| Binance spot *(reconstructed stamp)* | 35.7 M | **128** | 176 | 716 | 72 | 0 |
+| OKX perp | 6.8 M | **131** | 137 | 144 | 119 | 0 |
+| Binance perp | 122.9 M | **133** | 642 | 17 020 | 118 | 0 |
+| Pyth (PolyBolt) | 183 k | 154 | 161 | 188 | 143 | 0 |
+| Chainlink (RTDS) | 148 k | 308 | 445 | 521 | 146 | 0 |
+| Hyperliquid | 1.6 M | 361 | 504 | 1 398 | 281 | 0 |
+| Chainlink (PolyBolt) | 183 k | 1 162 | 1 744 | 2 081 | 724 | 0 |
+| TWAP60 (PolyBolt) | 183 k | 1 265 | 1 812 | 2 202 | 792 | 0 |
 
-Binance spot has no venue stamp on `bookTicker`, so no staleness; its lag will come from the lead–lag only.
+**Binance spot's stamp is reconstructed** (D-047): its `bookTicker` carries an update ID but no time, so the
+grid places each update inside the spot depth@100ms message whose ID range holds it, by its position in that
+range. Validated on the perp, where true times exist: median error +0.8 ms, 90 % within −26…+19 ms. Read its row
+accordingly: the median (128 ms, next to the perp's 133 ms from the same exchange) is a delivery delay; the
+**width is mostly reconstruction error**, not our pipe: about 8 % of spot updates show less than 100 ms, which is
+physically impossible (the perp's floor from the same exchange is 117 ms).
 
 **What the numbers say.**
 - The three Asian perp venues are the same path: p50 127–133 ms, and OKX/Bybit are *tight* (p99 only
@@ -304,8 +314,9 @@ Hayashi–Yoshida on event times):
 | Chainlink (PolyBolt) | **+800–1 000 ms** | +1 900–2 200 ms | +1 030 ms | 0.12 | 1.67 / 0.18 |
 | Chainlink (RTDS) | +800–900 ms | +2 100–2 500 ms | +175 ms (on top of the oracle's own) | 0.12 | 1.62 / 0.15 |
 
-Ranges are over the three days. Binance spot has no venue timestamp (its stream carries none), so it has
-no venue row.
+Ranges are over the three days. Binance spot, rerun with its reconstructed stamp (D-047): best lag 0 on both
+clocks, corr at best 0.56–0.63 on the venue clock, Σ corr source later / earlier **1.30 / 0.69, 0.79 / 0.45,
+0.65 / 0.31** (11-13, 11-14, 11-15): spot follows the perp inside the 100 ms bin on every day.
 
 Readings, each to be tested, none to be believed yet:
 - **The receive clock was biased by about our delivery delay, as expected.** Receive lag − venue lag ≈ the
@@ -318,6 +329,10 @@ Readings, each to be tested, none to be believed yet:
   (Σ earlier > Σ later). This is the first real lead–lag hint, and also the most fragile: at this
   resolution a few ms of clock offset between venues, or a difference in what each venue's stamp means
   (match time vs push time), would produce it. S2 tests it on event times with the clock caveat explicit.
+- **Binance perp leads Binance spot.** This is the one comparison with no clock caveat between venues: both
+  are stamped by Binance's clock, so only the reconstruction error (±10–25 ms, symmetric) is in it, and
+  symmetric noise lowers correlations but cannot create a direction. The asymmetry is twice as strong on the
+  venue clock as on ours, on all three days. It fits the usual picture of BTC price discovery in perps.
 - **Correlation at lag 0 rises on the venue clock** (OKX 0.64 → 0.72, Bybit 0.49 → 0.69): our delivery jitter
   was blurring a synchronous relationship. Part of the "noise" between venues was our pipe.
 - **For the filter:** first priors on the venue clock are $\ell_{\text{okx}} \approx \ell_{\text{bybit}} \approx 0$,
@@ -329,7 +344,9 @@ Readings, each to be tested, none to be believed yet:
 
 For every feed, in this order, before any modelling:
 1. **Two stamps or one?** If the venue sends no timestamp (Binance spot `bookTicker`), you can never
-   separate "the venue was late" from "the market was quiet". Prefer streams with a stamp.
+   separate "the venue was late" from "the market was quiet". Prefer streams with a stamp; failing that, look
+   for a sequence number that links the stream to one that has a stamp (D-047), and validate the link where
+   the truth is known.
 2. **Staleness p50 vs p99.** p50 is physics (distance), p99 is plumbing (queues). A source whose p99 is far
    above its p50 (Binance perp here) will give you phantom "leads" from the other venues in busy minutes.
 3. **Negative staleness** = a clock problem. None here, but check it on every new venue.
