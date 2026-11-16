@@ -15,7 +15,7 @@ The dashboard is the review surface, not a log. A chat that produces a result wo
 ```
 ops/daily_refresh.sh   pull → quality + vol per new day → fair → markouts → polymm dashboard
 polymm dashboard       src/polymm/dashboard.py → reports/dashboard/dashboard_data.json (one file, all sections)
-scheduled task         polymm-dashboard-refresh, 07:30 Vienna: runs the script, uploads the file,
+scheduled task         polymm-dashboard-refresh, 12:45 Vienna (laptop must be awake): runs the script, uploads the file,
                        repoints every dataset whose source is dashboard_data.json
 ```
 
