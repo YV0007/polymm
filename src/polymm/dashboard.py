@@ -516,7 +516,7 @@ def nowcast_s0_section(s0_root: Path) -> tuple[dict, dict, list[dict]]:
             out.append(o)
         return out
 
-    st, inter, cov, ll, an = rows("staleness_pooled"), rows("intersection"), rows("coverage"), rows("leadlag_teaser"), rows("anomalies")
+    st, inter, cov, ll, an = rows("staleness_pooled"), rows("intersection"), rows("coverage"), [r for r in rows("leadlag_clocks") if r.get("clock") == "venue"], rows("anomalies")  # Why venue: D-046
     full = [r for r in inter if r.get("recorded_h", 0) >= 23.5]
     last = (full or inter)[-1] if inter else {}
     perp = next((r for r in st if r["source"] == "bn_perp"), {})

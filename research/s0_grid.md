@@ -14,8 +14,8 @@ large liquidation cascade. Everything below is **provisional** and will be rerun
 Every venue now sits on one 100 ms receive clock with both stamps kept, so "what did we know at $t$" is a
 row lookup. The venues are clean 98.6 % of the day together (11-14: 23.7 of 24 hours, 29 stretches ≥ 15 min,
 longest 2 h). Transit from the Asian perp venues is a tight 130 ms (OKX p50 130, p99 144), Coinbase 58 ms, and
-the Chainlink feed that Polymarket settles on carries its value 1.2 s after the oracle's own timestamp, 1.9 s
-behind Binance in the lead–lag teaser. Two things need fixing on our side, not the venues': the Binance
+the Chainlink feed that Polymarket settles on carries its value 1.2 s after the oracle's own timestamp, and on
+the venue clock its value trails Binance by about 0.9 s (§8; 1.9 s on our receive clock, which adds that delivery delay). Two things need fixing on our side, not the venues': the Binance
 best-bid/ask stream is stamped late in bursts (p99 4–17 s in the three busiest hours of 11-14) because the
 recorder's single event loop saturates at ~3 000 frames/s, and RTDS still drops its subscription every
 10–40 min (the watchdog recovers it; 1 % of Chainlink seconds lost). The surprise in the data: on the busiest
@@ -284,33 +284,46 @@ or a gate on outliers) or a jump term, or a single sweep drags the estimate.
 
 ## 8. First hints for the model (a teaser, not a result)
 
-Correlation of 100 ms log-returns of each source with Binance perp's, at lags −2 … +2 s, on the clean
-intersection of the six venues (11-14; S2 does this properly with Hayashi–Yoshida on event times):
+Correlation of 100 ms log returns of each source with Binance perp's, at lags −5 … +5 s, each source
+inside its own clean windows, on **two clocks** (`leadlag_clocks.csv`; S2 does this properly with
+Hayashi–Yoshida on event times):
 
-| source | best lag | corr at best | corr at 0 | Σ corr, source later | Σ corr, source earlier |
+- **venue**: every source re-binned on its own timestamp (oracles on the second their value is for). This
+  is who moved first at the source, the same for every participant wherever they sit. It is the clock for
+  lead–lag and for the filter's $\ell_i$ (D-046).
+- **receive**: our 100 ms receive grid. It adds our delivery delay to every source, so it answers "what did
+  we know when", not "who led".
+
+| source | best lag, venue | best lag, receive | our extra delivery delay vs Binance perp (p50) | corr at best, venue | Σ corr source later / earlier, venue |
 |---|---|---|---|---|---|
-| OKX perp | 0 | 0.66 | 0.66 | 0.27 | **0.49** |
-| Binance spot | 0 | 0.65 | 0.65 | 0.51 | 0.43 |
-| Coinbase | 0 | 0.62 | 0.62 | 0.56 | 0.50 |
-| Bybit | 0 | 0.44 | 0.44 | 0.67 | 0.38 |
-| Hyperliquid | +800 ms | 0.19 | 0.11 | 1.37 | 0.10 |
-| Pyth | +800 ms | 0.12 | 0.11 | 1.26 | 0.12 |
-| Chainlink | +1 900 ms | 0.09 | 0.09 | 0.74 | 0.05 |
-| RTDS Chainlink | +2 000 ms | 0.07 | 0.03 | 0.41 | 0.03 |
+| OKX perp | 0 | 0 | −3 ms | 0.72 | 0.40 / **0.54** |
+| Bybit perp | 0 | 0–100 ms | −6 ms | 0.69 | 0.45 / **0.58** |
+| Coinbase | **+100 ms** | 0 | −75 ms | 0.51 | **1.12** / 0.42 |
+| Hyperliquid | +500 ms | +700–800 ms | +230 ms | 0.24 | 1.66 / 0.26 |
+| Pyth | +500–800 ms | +600–800 ms | +20 ms | 0.12 | 1.56 / 0.23 |
+| Chainlink (PolyBolt) | **+800–1 000 ms** | +1 900–2 200 ms | +1 030 ms | 0.12 | 1.67 / 0.18 |
+| Chainlink (RTDS) | +800–900 ms | +2 100–2 500 ms | +175 ms (on top of the oracle's own) | 0.12 | 1.62 / 0.15 |
+
+Ranges are over the three days. Binance spot has no venue timestamp (its stream carries none), so it has
+no venue row.
 
 Readings, each to be tested, none to be believed yet:
-- The four fast venues move **within the same 100 ms bin** (peak at lag 0, 0.44–0.66). Only 40 % of the
-  100 ms variance is shared: the rest is bid–ask bounce, tick size and sub-bin lags. The lead–lag we are
-  after is *inside* the bin, which is exactly why S2 needs event-time methods.
-- The asymmetry of the sums is the first lead–lag hint: OKX's earlier returns explain Binance perp's
-  (0.49 vs 0.27, same sign on all three days) — on **our** clock OKX arrives before Binance perp. Given
-  §4, part of that is Binance's socket queueing on our side. Bybit is the other way (lags). Binance spot and
-  Coinbase roughly symmetric.
-- Hyperliquid, Pyth: ~0.8 s behind; Chainlink: 1.9 s; RTDS 2.0 s. For the filter these are the first $\ell_i$:
-  $\ell_{\text{okx}} \approx \ell_{\text{bybit}} \approx 0.13$ s transit, $\ell_{\text{pyth}} \approx 0.8$ s,
-  $\ell_{\text{chainlink}} \approx 1.9$ s on top of the 1.2 s path. The Chainlink lag is the one that
-  pays: it is the settlement source, and the plan's §3.4 forecast of it starts from "Chainlink = USD spot
-  level, 1.9 s ago, smoothed".
+- **The receive clock was biased by about our delivery delay, as expected.** Receive lag − venue lag ≈ the
+  extra delivery delay: Chainlink 1.9–2.2 s → 0.8–1.0 s (delay +1.03 s), Hyperliquid 0.75 → 0.5 s (+0.23 s).
+  The two Chainlink copies, which carry the same oracle values, disagreed on the receive clock (1.9 vs 2.3 s)
+  and agree on the venue clock (0.8–0.9 s): the cleanest check that the venue clock removes our pipe.
+- **The bias can hide a lag, not only add one.** Coinbase reaches us 75 ms before Binance perp, so on our
+  clock it looked in sync; at the source it moves 100 ms *after* Binance perp, every day.
+- **OKX and Bybit returns slightly precede Binance perp's on the venue clock**, on all three days
+  (Σ earlier > Σ later). This is the first real lead–lag hint, and also the most fragile: at this
+  resolution a few ms of clock offset between venues, or a difference in what each venue's stamp means
+  (match time vs push time), would produce it. S2 tests it on event times with the clock caveat explicit.
+- **Correlation at lag 0 rises on the venue clock** (OKX 0.64 → 0.72, Bybit 0.49 → 0.69): our delivery jitter
+  was blurring a synchronous relationship. Part of the "noise" between venues was our pipe.
+- **For the filter:** first priors on the venue clock are $\ell_{\text{okx}} \approx \ell_{\text{bybit}} \approx 0$,
+  $\ell_{\text{cb}} \approx 0.1$ s, $\ell_{\text{hl}} \approx \ell_{\text{pyth}} \approx 0.5$ s,
+  $\ell_{\text{chainlink}} \approx 0.9$ s. The receive delays from §4 are added back only at the engine stage,
+  as a known constant per source.
 
 ## 9. What to look at, as a learner (the checklist I used)
 

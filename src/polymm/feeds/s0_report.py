@@ -307,46 +307,88 @@ def anomalies(root: Path, ws: pl.DataFrame, days: list[str]) -> pl.DataFrame:
     return pl.DataFrame(rows, infer_schema_length=None)
 
 
-def leadlag_teaser(root: Path, ws: pl.DataFrame, days: list[str], max_lag: int = 20) -> pl.DataFrame:
-    """A first look only (S2 does this properly, Hayashi–Yoshida): correlation of 100 ms log-returns
-    of each source with Binance perp's, at lags −max_lag..+max_lag bins, on the clean intersection.
-    A peak at lag k > 0 means the source moves k bins AFTER the perp (it lags); at k < 0 it leads."""
+def _venue_series(g: pl.DataFrame, ws: pl.DataFrame, s: str, bins: np.ndarray, max_fill: int = 50) -> np.ndarray:
+    """Log price of one source on a VENUE-time 100 ms clock: bin b holds the last update the venue
+    stamped at or before b, whatever time it reached us.
+
+    Why rebuild from the grid's stamps: the grid keeps each update's venue stamp, so taking the rows
+    where that stamp changes recovers the updates (minus ones superseded inside the same 100 ms
+    receive bin, whose stamps are within ~100 ms too). Refs use ts_price (the oracle second), which
+    is the time the value is FOR. Fill stops after `max_fill` bins and at unclean updates, so a
+    feed outage is a gap, not a flat line."""
+    tv = g[f"{s}_ts_price" if s in REFS else f"{s}_ts_venue"].to_numpy()
+    px = g[PRICE[s]].cast(pl.Float64).to_numpy()
+    clean = _clean_mask(ws, [s], g["t"]).to_numpy()
+    new = np.r_[True, tv[1:] != tv[:-1]] & (tv > 0) & (px > 0)
+    if not new.any():
+        return np.full(len(bins), np.nan)
+    tv, lp, cl = tv[new].astype(np.int64), np.log(px[new]), clean[new]
+    vb = -(-tv // STEP_NS) * STEP_NS  # ceil to the bin edge: the update is known "at" that bin
+    order = np.argsort(vb, kind="stable")
+    vb, lp, cl = vb[order], lp[order], cl[order]
+    last = np.r_[vb[1:] != vb[:-1], True]  # last update per bin
+    vb, lp, cl = vb[last], lp[last], cl[last]
+    idx = np.searchsorted(bins, vb)
+    keep = (idx < len(bins)) & (bins[np.minimum(idx, len(bins) - 1)] == vb)
+    out = np.full(len(bins), np.nan)
+    src = np.full(len(bins), -1)
+    src[idx[keep]] = np.arange(len(vb))[keep]
+    # forward fill with a limit, carrying the clean flag of the update that filled the bin
+    pos = np.where(src >= 0, np.arange(len(bins)), -1)
+    pos = np.maximum.accumulate(pos)
+    has = pos >= 0
+    j = src[np.where(has, pos, 0)]
+    ok = has & (np.arange(len(bins)) - pos <= max_fill) & (j >= 0)
+    ok[ok] &= cl[j[ok]]
+    out[ok] = lp[j[ok]]
+    return out
+
+
+def _xcorr(base: np.ndarray, y: np.ndarray, max_lag: int) -> dict[int, float]:
+    """Correlation of 100 ms returns at lags −max_lag..max_lag (k > 0: y moves k bins after base)."""
+    rb, ry = np.diff(base), np.diff(y)
+    cs = {}
+    for k in range(-max_lag, max_lag + 1):
+        a, b = (rb[: len(rb) - k], ry[k:]) if k >= 0 else (rb[-k:], ry[: len(ry) + k])
+        o = np.isfinite(a) & np.isfinite(b)
+        if o.sum() >= 1000:
+            cs[k] = float(np.corrcoef(a[o], b[o])[0, 1])
+    return cs
+
+
+def leadlag_clocks(root: Path, ws: pl.DataFrame, days: list[str], max_lag: int = 50) -> pl.DataFrame:
+    """The lead–lag teaser on both clocks, side by side, ±5 s.
+
+    receive: every source on our 100 ms receive grid (what we knew when; includes our delivery delay).
+    venue:   every source on its own stamp (who moved first at the source; the economics).
+    The difference between the two best lags is, to first order, the difference in delivery delay."""
+    srcs = [s for s in SOURCES + REFS if s not in ("bn_perp", "twap60")]
+    cols = list(dict.fromkeys([c for s in ["bn_perp"] + srcs for c in (PRICE[s], f"{s}_ts_price" if s in REFS else f"{s}_ts_venue")]))
     rows = []
     for d in days:
-        g = read_day(root, d, list(dict.fromkeys(PRICE.values())))
-        if not g.height:
-            continue
-        m = _clean_mask(ws, VENUE_SET, g["t"])
-        g = g.filter(m)
+        g = read_day(root, d, cols)
         if g.height < 10_000:
             continue
-        base = np.diff(np.log(g["bn_perp_micro"].to_numpy()))
-        for s in SOURCES + REFS:
-            if s == "bn_perp":
-                continue
-            y = g[PRICE[s]].to_numpy().astype(float)
-            if np.isnan(y).mean() > 0.5:
-                continue
-            ry = np.diff(np.log(y))
-            ok = np.isfinite(ry) & np.isfinite(base)
-            best, bestc, c0 = 0, -1.0, 0.0
-            cs = {}
-            for k in range(-max_lag, max_lag + 1):
-                if k >= 0:
-                    a, b = base[: len(base) - k], ry[k:]
-                else:
-                    a, b = base[-k:], ry[: len(ry) + k]
-                o = ok[: len(ok) - abs(k)] if k >= 0 else ok[-k:]
-                o = o & (ok[k:] if k >= 0 else ok[: len(ok) + k])
-                if o.sum() < 1000:
+        t = g["t"].to_numpy()
+        bins = np.arange(t[0], t[-1] + STEP_NS, STEP_NS)
+        # receive clock: the grid itself, NaN outside each source's own clean windows
+        def recv(s):
+            v = g[PRICE[s]].cast(pl.Float64).to_numpy().copy()
+            v[~_clean_mask(ws, [s], g["t"]).to_numpy() | ~(v > 0)] = np.nan
+            full = np.full(len(bins), np.nan)
+            full[np.searchsorted(bins, t)] = np.log(v)
+            return full
+        rb, vb_ = recv("bn_perp"), _venue_series(g, ws, "bn_perp", bins)
+        for s in srcs:
+            for clock, base, y in (("receive", rb, recv(s)), ("venue", vb_, _venue_series(g, ws, s, bins))):
+                cs = _xcorr(base, y, max_lag)
+                if not cs:
                     continue
-                c = float(np.corrcoef(a[o], b[o])[0, 1])
-                cs[k] = c
-                if c > bestc:
-                    best, bestc = k, c
-            rows.append({"day": d, "source": s, "best_lag_ms": best * 100, "corr_at_best": round(bestc, 3), "corr_at_0": round(cs.get(0, float("nan")), 3),
-                         "corr_at_-500ms": round(cs.get(-5, float("nan")), 3), "corr_at_+500ms": round(cs.get(5, float("nan")), 3),
-                         "sum_corr_lag_gt0": round(sum(v for k, v in cs.items() if k > 0), 3), "sum_corr_lag_lt0": round(sum(v for k, v in cs.items() if k < 0), 3)})
+                k = max(cs, key=cs.get)
+                rows.append({"day": d, "source": s, "clock": clock, "best_lag_ms": k * 100, "corr_at_best": round(cs[k], 3),
+                             "corr_at_0": round(cs.get(0, float("nan")), 3), "at_window_edge": abs(k) == max_lag,
+                             "sum_corr_lag_gt0": round(sum(v for kk, v in cs.items() if kk > 0), 3),
+                             "sum_corr_lag_lt0": round(sum(v for kk, v in cs.items() if kk < 0), 3)})
     return pl.DataFrame(rows)
 
 
@@ -630,8 +672,10 @@ def run(root: Path, days: list[str], out: Path, example: str | None = None) -> P
     plot_gaps(series, out)
     an = anomalies(root, ws, days)
     md += ["## Anomaly counts", _md(an)]
-    ll = leadlag_teaser(root, ws, days)
-    md += ["## Lead–lag teaser (100 ms return correlation vs Binance perp; + = source lags)", _md(ll)]
+    ll = leadlag_clocks(root, ws, days)
+    md += ["## Lead–lag teaser vs Binance perp, both clocks (100 ms returns, ±5 s; + = source lags)",
+           "venue = each source on its own timestamp (the economics, D-046); receive = our 100 ms receive grid (includes our delivery delay)",
+           _md(ll.sort("source", "clock", "day"))]
     rs, rx = returns_stats(root, ws, days)
     md += ["## Price-move distribution (per-source clean, pooled days)", _md(rs.drop("var_per_s_bp2")),
            "## Binance perp σ of 1 s returns by UTC hour", _md(rx["hourly"])]
@@ -649,7 +693,7 @@ def run(root: Path, days: list[str], out: Path, example: str | None = None) -> P
         else:
             md += [_md(v)]
     (out / "tables.md").write_text("\n".join(md))
-    for name, df in (("coverage", cov), ("intersection", inter), ("staleness_pooled", staleness_pooled(st)), ("age", age), ("gaps", gaps), ("anomalies", an), ("leadlag_teaser", ll), ("returns", rs), ("vol_by_hour", rx["hourly"])):
+    for name, df in (("coverage", cov), ("intersection", inter), ("staleness_pooled", staleness_pooled(st)), ("age", age), ("gaps", gaps), ("anomalies", an), ("leadlag_clocks", ll), ("returns", rs), ("vol_by_hour", rx["hourly"])):
         if df.height:
             df.write_csv(out / f"{name}.csv")
     return out / "tables.md"
