@@ -1,0 +1,6 @@
+predictors,r2_out_of_sample,r2_min,coefs_pooled,n
+pyth change,0.277,0.268,pyth_change +0.497,183017
+pyth change + gap,0.396,0.384,"pyth_change +0.209, pyth_gap +0.746",183017
+composite change + gap,0.45,0.438,"comp_change +0.184, comp_gap +0.535",181315
+chainlink own change,0.051,0.047,cl_change +0.228,183083
+pyth + composite + own,0.466,0.454,"pyth_change -0.062, pyth_gap +0.316, comp_change +0.270, comp_gap +0.347, cl_change -0.068",181242

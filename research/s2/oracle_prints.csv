@@ -1,0 +1,7 @@
+oracle,seconds,printed_pct,gaps,longest_gap_s,value_changes_pct,recv_after_second_p50_ms,recv_after_second_p99_ms
+chainlink,183168,99.962,8,36,99.1,1161.0,2005.0
+twap60,183168,99.961,10,36,75.1,1265.0,2075.0
+pyth,183168,99.955,9,48,94.5,155.0,180.0
+rtds_chainlink,183168,81.042,1259,6651,99.8,1390.0,2208.0
+twap60 − chainlink (bp),183095,,,,,0.07,22.3
+rtds − chainlink same second (bp),148433,,,,0.0,234.0,

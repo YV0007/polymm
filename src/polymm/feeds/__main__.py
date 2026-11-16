@@ -5,6 +5,7 @@
   polymm-feeds grid    [--date YYYY-MM-DD|yesterday] [--hours 03,04] [--force]
   polymm-feeds s0      --days D1,D2 [--out research/s0] [--example 2026-11-14T14:30:00]   the S0 report tables + PNGs
   polymm-feeds s1      --days D1,D2 [--hy-hours 2026-11-14T02,...] [--out research/s1] [--lags 10]   price discovery (D-048)
+  polymm-feeds s2      --days D1,D2 [--out research/s2]   the settlement price: oracles, TWAP rebuild, τ_eff law (D-049)
   polymm-feeds upload  [--root data] [--layers ...] [--prune-days N] [--dry]
   polymm-feeds fetch   --prefix feeds/tables/binance_perp_bbo/dt=2026-11-20 [--prefix ...] [--root data]
   polymm-feeds calendar [--from D --to D]
@@ -46,6 +47,9 @@ def main(argv: list[str] | None = None) -> None:
     s1.add_argument("--hy-hours", default=None, help="comma list of YYYY-MM-DDTHH for the tick-level Hayashi–Yoshida; default the eight of D-048")
     s1.add_argument("--out", default="research/s1")
     s1.add_argument("--lags", type=int, default=10)
+    s2 = sub.add_parser("s2")
+    s2.add_argument("--days", required=True)
+    s2.add_argument("--out", default="research/s2")
     u = sub.add_parser("upload")
     u.add_argument("--root", default=None, help="data root; default the config's data dir")
     u.add_argument("--layers", default=None, help="comma list; default raw,events,spot,reference,backfill,feeds")
@@ -100,6 +104,10 @@ def main(argv: list[str] | None = None) -> None:
         from .s1_discovery import run
 
         print(run(data, a.days.split(","), Path(a.out), a.hy_hours.split(",") if a.hy_hours else None, a.lags))
+    elif a.cmd == "s2":
+        from .s2_settlement import run
+
+        print(run(data, a.days.split(","), Path(a.out)))
     elif a.cmd == "upload":
         from .upload import DEFAULT_LAYERS, run_upload
 

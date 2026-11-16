@@ -592,6 +592,52 @@ def nowcast_s1_section(s1_root: Path) -> tuple[dict, dict, list[dict]]:
     return {"s1_hy": hy, "s1_shares": shares, "s1_pm": pm, "s1_pm_curve": pm_curve, "s1_response": resp}, kpis, chk
 
 
+def nowcast_s2_section(s2_root: Path) -> tuple[dict, dict, list[dict]]:
+    """S2 of the nowcast plan (D-049): the settlement price. Reads research/s2/*.csv written by
+    `polymm-feeds s2`; never recomputes. Headline: the rebuild of finalPrice (checkpoint 1), the
+    forecast-error law by seconds to the end (checkpoint 2), Chainlink's lag and venue mix."""
+    import csv
+
+    def rows(name, where=None):
+        f = s2_root / f"{name}.csv"
+        if not f.exists():
+            return []
+        out = []
+        for r in csv.DictReader(f.open()):
+            if where and not where(r):
+                continue
+            o = {}
+            for k, v in r.items():
+                try:
+                    o[k] = round(float(v), 4) if v not in ("", None) else None
+                except ValueError:
+                    o[k] = v
+            out.append(o)
+        return out
+
+    reb = rows("rebuild_summary")
+    fc = rows("forecast_by_m")
+    mix = rows("venue_mix", lambda r: r["oracle"] in ("chainlink", "pyth"))
+    ker = rows("lag_kernel")
+    stream = next((r for r in reb if r["rebuild"] == "twap_stream"), {})
+    clmix = next((r for r in reb if r["rebuild"] == "cl_mix"), {})
+    comp = next((r for r in reb if r["rebuild"] == "composite"), {})
+    point = next((r for r in reb if r["rebuild"] == "cl_point"), {})
+    at = lambda m, k: next((r.get(k) for r in fc if r.get("m_s") == m), None)  # noqa: E731
+    lag = {r["oracle"]: r.get("level_lag_s") for r in ker}
+    n_final = len(rows("rebuild_windows", lambda r: r["kind"] == "final"))  # Why not n/2: 203 ends but 202 starts
+    kpis = {"s2_windows": n_final or None, "s2_stream_max_bp": stream.get("max_abs_bp"), "s2_cl_rebuild_max_bp": clmix.get("max_abs_bp"),
+            "s2_comp_rebuild_median_bp": comp.get("median_abs_bp"), "s2_point_median_bp": point.get("median_abs_bp"), "s2_point_max_bp": point.get("max_abs_bp"),
+            "s2_cl_lag_s": lag.get("chainlink"), "s2_pyth_lag_s": lag.get("pyth"), "s2_vr_60": at(60, "vr_tau_eff"),
+            "s2_cents_30_true": at(30, "cents_per_bp_atm_realised"), "s2_cents_30_naive": at(30, "cents_per_bp_atm_naive")}
+    chk = []
+    if stream:
+        chk.append({"area": "nowcast", "check": "finalPrice / priceToBeat equal the recorded TWAP stream on every resolved window (S2)", "result": f"max {stream['max_abs_bp']} bp on {int(stream['n'])} boundaries", "ok": stream["max_abs_bp"] < 1e-6})
+    if clmix:
+        chk.append({"area": "nowcast", "check": "TWAP rebuilt from our 1 s Chainlink within 2 bp of every finalPrice (S2, G3)", "result": f"max {clmix['max_abs_bp']} bp", "ok": clmix["max_abs_bp"] < 2})
+    return {"s2_rebuild": reb, "s2_forecast": fc, "s2_mix": mix}, kpis, chk
+
+
 def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict[str, Path], tests: bool = True,
           q_root: Path = Path("reports/queue"), rw_root: Path = Path("reports/rewards"), sim_root: Path = Path("reports/sim"), diag_root: Path = Path("reports/sim_diag")) -> dict:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -680,6 +726,9 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
     s1_data, s1_kpis, s1_chk = nowcast_s1_section(repo / "research" / "s1")
     kpis.update(s1_kpis)
     chk += s1_chk
+    s2_data, s2_kpis, s2_chk = nowcast_s2_section(repo / "research" / "s2")
+    kpis.update(s2_kpis)
+    chk += s2_chk
     rec = recorder_health(data_dirs)
     chk += recorder_checks(rec)
     chk.append({"area": "code", "check": "test suite", "result": t["summary"], "ok": bool(t["passed"]) and not t["failed"]})
@@ -716,6 +765,7 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
         **g_data,
         **n_data,
         **s1_data,
+        **s2_data,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
