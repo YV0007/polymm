@@ -307,7 +307,7 @@ def anomalies(root: Path, ws: pl.DataFrame, days: list[str]) -> pl.DataFrame:
     return pl.DataFrame(rows, infer_schema_length=None)
 
 
-def _venue_series(g: pl.DataFrame, ws: pl.DataFrame, s: str, bins: np.ndarray, max_fill: int = 50) -> np.ndarray:
+def _venue_series(g: pl.DataFrame, ws: pl.DataFrame, s: str, bins: np.ndarray, max_fill: int = 50, price: str | None = None) -> np.ndarray:
     """Log price of one source on a VENUE-time 100 ms clock: bin b holds the last update the venue
     stamped at or before b, whatever time it reached us.
 
@@ -315,14 +315,21 @@ def _venue_series(g: pl.DataFrame, ws: pl.DataFrame, s: str, bins: np.ndarray, m
     where that stamp changes recovers the updates (minus ones superseded inside the same 100 ms
     receive bin, whose stamps are within ~100 ms too). Refs use ts_price (the oracle second), which
     is the time the value is FOR. Fill stops after `max_fill` bins and at unclean updates, so a
-    feed outage is a gap, not a flat line."""
+    feed outage is a gap, not a flat line. `price` picks another column than the microprice (S1 uses mid)."""
     tv = g[f"{s}_ts_price" if s in REFS else f"{s}_ts_venue"].to_numpy()
-    px = g[PRICE[s]].cast(pl.Float64).to_numpy()
+    px = g[price or PRICE[s]].cast(pl.Float64).to_numpy()
     clean = _clean_mask(ws, [s], g["t"]).to_numpy()
-    new = np.r_[True, tv[1:] != tv[:-1]] & (tv > 0) & (px > 0)
+    return series_on_venue_clock(tv, np.log(np.where(px > 0, px, np.nan)), clean, bins, max_fill)
+
+
+def series_on_venue_clock(tv: np.ndarray, val: np.ndarray, clean: np.ndarray, bins: np.ndarray, max_fill: int) -> np.ndarray:
+    """Core of `_venue_series`: stamps `tv` (ns, one per grid row, repeated while the quote stands),
+    values `val` and a clean flag per row → the value known at each venue-time bin, forward-filled
+    at most `max_fill` bins and only from clean updates."""
+    new = np.r_[True, tv[1:] != tv[:-1]] & (tv > 0) & np.isfinite(val)
     if not new.any():
         return np.full(len(bins), np.nan)
-    tv, lp, cl = tv[new].astype(np.int64), np.log(px[new]), clean[new]
+    tv, lp, cl = tv[new].astype(np.int64), val[new], clean[new]
     vb = -(-tv // STEP_NS) * STEP_NS  # ceil to the bin edge: the update is known "at" that bin
     order = np.argsort(vb, kind="stable")
     vb, lp, cl = vb[order], lp[order], cl[order]

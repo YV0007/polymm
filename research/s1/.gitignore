@@ -1,0 +1,4 @@
+# Per-hour detail behind the aggregated tables (8 MB); rebuilt by `polymm-feeds s1 --days ...` in ~3 min
+response_hours.csv
+pm_response_hours.csv
+hy_curves.csv

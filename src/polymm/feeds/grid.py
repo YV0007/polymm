@@ -230,7 +230,9 @@ def btc15m_up_tokens(root: Path, day: str) -> pl.DataFrame:
     files = [p for d in sorted(base.glob("dt=*")) if d.name[3:] <= day for p in d.rglob("*.parquet")]
     if not files:
         return pl.DataFrame(schema={"asset_id": pl.String, "win": pl.Int64})
-    m = pl.scan_parquet(files).filter((pl.col("family") == "btc_15m") & (pl.col("outcome") == "Up")
+    # Why extra_columns="ignore": the universe watcher added columns over time (outcome_index on 11-07);
+    # only four are read here, so newer files' extras must not fail the scan
+    m = pl.scan_parquet(files, extra_columns="ignore").filter((pl.col("family") == "btc_15m") & (pl.col("outcome") == "Up")
                                       & pl.col("market_slug").str.starts_with("btc-updown-15m-"))
     return (m.select("asset_id", pl.col("market_slug").str.extract(r"(\d+)$").cast(pl.Int64).alias("win"))
             .unique().collect())

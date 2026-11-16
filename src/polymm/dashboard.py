@@ -534,6 +534,64 @@ def nowcast_s0_section(s0_root: Path) -> tuple[dict, dict, list[dict]]:
     return {"s0_staleness": st, "s0_intersection": inter, "s0_coverage": cov, "s0_leadlag": ll}, kpis, chk
 
 
+def nowcast_s1_section(s1_root: Path) -> tuple[dict, dict, list[dict]]:
+    """S1 of the nowcast plan (D-048): price discovery on venue time. Reads research/s1/*.csv written by
+    `polymm-feeds s1`; never recomputes. Headline: the Polymarket book's half-response time to a perp move,
+    the speed window (that minus our perp staleness), and who leads (HY lags, ordering-averaged IS)."""
+    import csv
+
+    def rows(name, keep=None, where=None):
+        f = s1_root / f"{name}.csv"
+        if not f.exists():
+            return []
+        out = []
+        for r in csv.DictReader(f.open()):
+            if where and not where(r):
+                continue
+            o = {}
+            for k, v in r.items():
+                if keep and k not in keep:
+                    continue
+                try:
+                    o[k] = round(float(v), 4) if v not in ("", None) else None
+                except ValueError:
+                    o[k] = v
+            out.append(o)
+        return out
+
+    hy = rows("hy_pooled", ["y", "theta_ms", "theta_median_ms", "theta_min_ms", "theta_max_ms", "rho_max", "llr", "hours"])
+    shares = rows("is_regimes", ["kind", "regime", "hours", "venue", "is_lo", "is_hi", "is_avg", "cs"], lambda r: r["kind"] in ("all", "session", "day"))
+    pm = rows("pm_table")
+    # Why 1 and 2 bp only on the curve: the 5 bp bucket has 195 events in 4 hours, shown in the note, not tracked
+    pm_curve = rows("pm_response_agg", ["thr_bp", "h_ms", "mean", "se", "events"], lambda r: r["thr_bp"] in ("1.0", "2.0"))
+    resp = rows("response_agg", ["target", "h_ms", "mean", "se"], lambda r: r["base"] == "bn_perp")
+    stab = rows("is_stability")
+    p1 = next((r for r in pm if r.get("perp_move_bp") == 1.0), {})
+    g = {r["y"]: r for r in hy}
+    perp_all = next((r for r in shares if r["kind"] == "all" and r["venue"] == "bn_perp"), {})
+    kpis = {"s1_pm_t50_ms": p1.get("t50_ms"), "s1_pm_t80_ms": p1.get("t80_ms"), "s1_pm_cents_per_bp": p1.get("resp_5s_cents_per_bp"),
+            "s1_speed_window_ms": p1.get("speed_edge_t50_ms"), "s1_pm_lag_ms": g.get("pm", {}).get("theta_median_ms"),
+            "s1_cb_lag_ms": g.get("cb", {}).get("theta_median_ms"), "s1_hl_lag_ms": g.get("hl", {}).get("theta_median_ms"),
+            "s1_okx_lag_ms": g.get("okx", {}).get("theta_median_ms"), "s1_perp_is_avg": perp_all.get("is_avg")}
+    chk = []
+    days = [r["value"] for r in stab if str(r.get("stat", "")).endswith("ranking by median IS midpoint")]
+    if days:
+        # Why groups, not the exact order: the three perps are co-leaders with near-equal shares, so their
+        # order swaps from day to day (perp/OKX on 11-14) without meaning anything; a change of the leading
+        # GROUP or of the followers' order would
+        def groups(v):
+            o = [x.strip() for x in v.split(">")]
+            return (frozenset(o[:3]), tuple(o[3:]))
+        gs = {groups(v) for v in days}
+        chk.append({"area": "nowcast", "check": "same leading group (top 3) and same follower order by information share on every day (S1)",
+                    "result": f"{len(gs)} distinct of {len(days)} days", "ok": len(gs) == 1})
+    cb = g.get("cb")
+    if cb:
+        chk.append({"area": "nowcast", "check": "Coinbase lag behind Binance perp within 50–120 ms in every HY hour (S1)",
+                    "result": f"{cb['theta_min_ms']:.0f}–{cb['theta_max_ms']:.0f} ms", "ok": 50 <= cb["theta_min_ms"] and cb["theta_max_ms"] <= 120})
+    return {"s1_hy": hy, "s1_shares": shares, "s1_pm": pm, "s1_pm_curve": pm_curve, "s1_response": resp}, kpis, chk
+
+
 def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict[str, Path], tests: bool = True,
           q_root: Path = Path("reports/queue"), rw_root: Path = Path("reports/rewards"), sim_root: Path = Path("reports/sim"), diag_root: Path = Path("reports/sim_diag")) -> dict:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -619,6 +677,9 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
     n_data, n_kpis, n_chk = nowcast_s0_section(repo / "research" / "s0")
     kpis.update(n_kpis)
     chk += n_chk
+    s1_data, s1_kpis, s1_chk = nowcast_s1_section(repo / "research" / "s1")
+    kpis.update(s1_kpis)
+    chk += s1_chk
     rec = recorder_health(data_dirs)
     chk += recorder_checks(rec)
     chk.append({"area": "code", "check": "test suite", "result": t["summary"], "ok": bool(t["passed"]) and not t["failed"]})
@@ -654,6 +715,7 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
         **s_data,
         **g_data,
         **n_data,
+        **s1_data,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")

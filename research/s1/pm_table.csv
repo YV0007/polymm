@@ -1,0 +1,4 @@
+perp_move_bp,events,hours,resp_5s_cents_per_bp,pre_-500ms,resp_100ms_frac,resp_300ms_frac,resp_500ms_frac,resp_1s_frac,t50_ms,t80_ms,moved_excess_peak,t_peak_moved_ms,t_half_peak_moved_ms,our_perp_staleness_p50_ms,speed_edge_t50_ms
+1.0,38724,51,1.451,-0.075,0.1,0.43,0.65,0.85,400,900,0.405,500,200,133,266
+2.0,5551,42,0.98,-0.039,0.06,0.29,0.51,0.8,500,1100,0.4,600,200,133,366
+5.0,195,4,0.369,0.001,0.02,0.15,0.34,0.53,900,2000,0.32,600,300,133,766
