@@ -352,6 +352,17 @@ def _grid_fixture(root):
     marker = pl.DataFrame({"ts_recv_ns": [t3 + 900 * NS + 1], "symbol": [""], "update_id": [None], "bid": [None], "bid_qty": [None], "ask": [None], "ask_qty": [None], "conn_id": [1]},
                           schema=sp.schema)
     _write(root, "spot", "spot_quotes", day, "03", "part-1", pl.concat([sp, marker]))
+    # spot depth@100ms stand-in: message k covers update ids 5k..5k+4 (one second of quotes) and
+    # carries event time E_k = t3 + (k+1) s − 400 ms, so the reconstructed time of quote q is
+    # exactly its receive time − 200 ms; message 10 is missing (ids 50–54 get no venue time, and
+    # message 11 falls back to E_11 − 100 ms for its start). Two rows per message (bid and ask).
+    ks = [k for k in range(len(tss) // 5) if k != 10]
+    dep = pl.DataFrame({"ts_recv": [t3 + (k + 1) * NS for k in ks for _ in (0, 1)], "conn_id": [1] * (2 * len(ks)), "market": ["spot"] * (2 * len(ks)),
+                        "ts_venue": [t3 + (k + 1) * NS - 400_000_000 for k in ks for _ in (0, 1)], "ts_tx": [None] * (2 * len(ks)),
+                        "first_id": [5 * k for k in ks for _ in (0, 1)], "last_id": [5 * k + 4 for k in ks for _ in (0, 1)], "prev_last_id": [None] * (2 * len(ks)),
+                        "side": ["bid", "ask"] * len(ks), "price": [99_995.0, 99_996.0] * len(ks), "qty": [1.0, 1.0] * len(ks)},
+                       schema_overrides={"conn_id": pl.Int32, "ts_tx": pl.Int64, "prev_last_id": pl.Int64})
+    _write(root, "feeds/tables", "binance_depth", day, "03", "part-binance_spot_depth", dep)
     # polymarket: two windows, Up tokens A (03:00) and B (03:15); B's first quote at 03:15:05
     w0 = (t3 // NS)
     ref = pl.DataFrame({"fetched_at_ns": [t3] * 2, "action": ["subscribe"] * 2, "family": ["btc_15m"] * 2, "event_slug": ["e"] * 2,
@@ -434,7 +445,35 @@ def test_grid_clean_windows_and_staleness(tmp_path):
     p = st.filter((pl.col("source") == "bn_perp") & (pl.col("hour") == 3)).row(0, named=True)
     assert abs(p["p50"] - 130.0) < 1e-6 and p["n"] == 71_860 and p["neg_share"] == 0.0
     assert st.filter(pl.col("source") == "chainlink")["p50"][0] == 1200.0  # snapshot replay excluded
-    assert "bn_spot" not in st["source"].to_list()  # no venue stamp, no staleness
+    sp = st.filter((pl.col("source") == "bn_spot") & (pl.col("hour") == 3)).row(0, named=True)
+    assert abs(sp["p50"] - 200.0) < 1e-6  # reconstructed stamps (D-047)
+    # exactly 6 negative: quotes 0–2 and 55–57, whose message starts at the 100 ms fallback while the
+    # synthetic messages are 1 s wide (real depth@100ms messages are 100 ms apart, so this is fixture-only)
+    assert round(sp["neg_share"] * sp["n"]) == 6
+
+
+def test_spot_venue_times_from_depth_ids(tmp_path):
+    import numpy as np
+    import polars as pl
+
+    from polymm.feeds.grid import load_source
+
+    day = _grid_fixture(tmp_path)
+    NS = 1_000_000_000
+    t3 = _h(day, "03")
+    sp = load_source(tmp_path, "bn_spot", day, "03")
+    by = {int(r["seq"]): r for r in sp.iter_rows(named=True)}
+    # inside contiguous messages: exactly receive − 200 ms (E_{k-1} + (j+1)/5 · 1 s)
+    for q in (5, 12, 49, 1234, 17_999):
+        assert by[q]["ts_venue"] == by[q]["ts_recv"] - 200_000_000, q
+    # the first message of the hour has no predecessor: start = E_0 − 100 ms, still inside (E_0 − 100 ms, E_0]
+    assert t3 + 500_000_000 < by[0]["ts_venue"] <= t3 + 600_000_000
+    # ids of the missing message: no venue time, not a guess
+    assert all(by[q]["ts_venue"] is None for q in range(50, 55))
+    # the message after the gap starts at E_11 − 100 ms
+    e11 = t3 + 12 * NS - 400_000_000
+    assert e11 - 100_000_000 < by[55]["ts_venue"] <= e11
+    assert sp["ts_venue"].null_count() == 5 and np.all(np.diff(sp.filter(pl.col("ts_venue").is_not_null())["ts_venue"].to_numpy()) > 0)
 
 
 def test_s0_report_runs_on_the_fixture(tmp_path):

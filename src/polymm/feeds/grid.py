@@ -12,6 +12,8 @@ staleness = ts_recv − ts_venue). Nothing is interpolated: a source that has no
 t−3 s shows its 3 s old quote and an age of 3 s, and the model decides what that is worth.
 Why 100 ms: the leads we are after are 50–300 ms (plan §3.3); a 1 s grid would average them
 away (Epps effect); 10 ms would be 8.6 M rows a day for sources that update ~10×/s.
+Binance spot's best bid/ask stream carries no venue stamp; its ts_venue is RECONSTRUCTED from the
+spot depth stream's event times and update-ID ranges (`spot_venue_times`, D-047): ±10–25 ms, not exact.
 Why hour by hour with a carry: an hour of Binance best bid/ask is 2.5 M rows, a day is 50 M;
 the first row of an hour takes its "last known" state from the previous hour's last grid row.
 """
@@ -22,6 +24,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 
 log = logging.getLogger(__name__)
@@ -46,7 +49,7 @@ PM_COLS = ["ts_recv", "ts_venue", "bid", "ask", "win"]
 # incident, not the venue's normal path (set from the 2026-11-13 p50s × 3 + 300 ms margin).
 RULES: dict[str, dict] = {
     "bn_perp": {"silence_s": 5, "stale_hi_ms": 700, "seq": "update_id"},
-    "bn_spot": {"silence_s": 5, "stale_hi_ms": None, "seq": "update_id"},
+    "bn_spot": {"silence_s": 5, "stale_hi_ms": 700, "seq": "update_id"},  # stamp reconstructed (D-047)
     "okx": {"silence_s": 5, "stale_hi_ms": 700, "seq": "seq_id"},
     "bybit": {"silence_s": 5, "stale_hi_ms": 700, "seq": None},
     "cb": {"silence_s": 10, "stale_hi_ms": 500, "seq": "sequence"},
@@ -105,6 +108,8 @@ def load_source(root: Path, src: str, day: str, hour: str) -> pl.DataFrame:
         q = (pl.scan_parquet(f).filter((pl.col("symbol") == "BTCUSDT") & pl.col("bid").is_not_null())
              .select(pl.col("ts_recv_ns").alias("ts_recv"), pl.lit(None, pl.Int64).alias("ts_venue"), "bid", "ask",
                      pl.col("bid_qty").alias("bid_sz"), pl.col("ask_qty").alias("ask_sz"), pl.col("update_id").alias("seq"), "conn_id"))
+        df = q.collect().filter(pl.col("bid").is_not_null() & pl.col("ask").is_not_null()).sort("ts_recv")
+        return df.with_columns(spot_venue_times(root, day, hour, df["seq"].to_numpy()).alias("ts_venue"))
     elif src == "okx":
         f = _part(root, "okx_bbo", day, hour)
         if not f:
@@ -135,6 +140,66 @@ def load_source(root: Path, src: str, day: str, hour: str) -> pl.DataFrame:
     else:
         raise KeyError(src)
     return q.collect().filter(pl.col("bid").is_not_null() & pl.col("ask").is_not_null()).sort("ts_recv")
+
+
+# ---- Binance spot: venue time from the depth stream's update IDs (D-047) -----------------------
+
+
+def _prev_hour(day: str, hour: str) -> tuple[str, str]:
+    if hour == "00":
+        pday = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() - 86400
+        return datetime.fromtimestamp(pday, tz=timezone.utc).strftime("%Y-%m-%d"), "23"
+    return day, f"{int(hour) - 1:02d}"
+
+
+def _spot_depth_msgs(root: Path, day: str, hour: str) -> pl.DataFrame:
+    """One row per spot depth@100ms message: (first_id, last_id, ts_venue = Binance event time E)."""
+    f = _part(root, "binance_depth", day, hour)
+    if not f:
+        return pl.DataFrame(schema={"first_id": pl.Int64, "last_id": pl.Int64, "ts_venue": pl.Int64})
+    return (pl.scan_parquet(f).filter((pl.col("market") == "spot") & pl.col("first_id").is_not_null())
+            .group_by("first_id", "last_id").agg(pl.col("ts_venue").min()).sort("last_id").collect())
+
+
+def spot_venue_times(root: Path, day: str, hour: str, ids: np.ndarray) -> pl.Series:
+    """Venue time (ns) for Binance spot best bid/ask updates, from their book update IDs.
+
+    The spot bookTicker message has an update ID `u` but no time. The spot depth@100ms stream sends,
+    every ~100 ms, Binance's event time E and the range [U, u] of update IDs the message covers. So
+    an update with ID q happened inside the message i whose range holds it, between E_{i-1} and E_i,
+    and its position inside the ID range places it in time:
+
+        t(q) = E_{i-1} + (q − U_i + 1) / (u_i − U_i + 1) · (E_i − E_{i-1})
+
+    Why interpolate and not take E_i: E_i is an upper bound, on average 50 ms late. Tested on the
+    perp, where every quote has a true time (11-15 09:00, 2.6 M quotes): median error +0.8 ms, mean
+    |error| 9 ms, 90 % within −26…+19 ms; E_i alone is +52 ms biased (research/s0_grid.md §5b).
+    Why it does not depend on our pipe: only Binance's own numbers enter, so a backlog on our side
+    does not move the estimate (receive time minus a typical delay would inherit it).
+
+    Edge cases: the first message of the hour takes E_{i-1} from the previous hour's last message;
+    when a message is missing (U_i ≠ u_{i-1} + 1, a dropped frame or a reconnect) or there is no
+    previous one, E_{i-1} = E_i − 100 ms (the stream's cadence). An ID outside every message
+    (depth stream down, or a gap) gets null, so the update has no venue time rather than a guess."""
+    out = np.full(len(ids), -1, dtype=np.int64)
+    m = _spot_depth_msgs(root, day, hour)
+    if not m.height or not len(ids):
+        return pl.Series(out, dtype=pl.Int64).set(pl.Series(np.ones(len(ids), dtype=bool)), None)
+    U, u, E = (m[c].to_numpy().astype(np.int64) for c in ("first_id", "last_id", "ts_venue"))
+    pm = _spot_depth_msgs(root, *_prev_hour(day, hour))
+    first_prev = pm.tail(1) if pm.height else None
+    e0 = int(first_prev["ts_venue"][0]) if first_prev is not None and int(first_prev["last_id"][0]) + 1 == U[0] else E[0] - STEP_NS
+    contiguous = np.r_[True, U[1:] == u[:-1] + 1]
+    e_prev = np.where(contiguous, np.r_[e0, E[:-1]], E - STEP_NS)
+    q = np.nan_to_num(ids.astype(float), nan=-1).astype(np.int64)
+    i = np.searchsorted(u, q, side="left")
+    ok = (q >= 0) & (i < len(u))
+    ok[ok] &= U[i[ok]] <= q[ok]
+    j = i[ok]
+    frac = (q[ok] - U[j] + 1) / (u[j] - U[j] + 1)
+    out[ok] = (e_prev[j] + frac * (E[j] - e_prev[j])).astype(np.int64)
+    return pl.Series(out, dtype=pl.Int64).set(pl.Series(~ok), None)
+
 
 
 def load_ref(root: Path, src: str, day: str, hour: str) -> pl.DataFrame:
@@ -393,11 +458,7 @@ def hours_available(root: Path, day: str) -> list[str]:
 
 def _prev_state(root: Path, day: str, hour: str) -> dict | None:
     """Last grid row of the previous hour (same day, or the last hour of the day before)."""
-    if hour == "00":
-        pday = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() - 86400
-        day, hour = datetime.fromtimestamp(pday, tz=timezone.utc).strftime("%Y-%m-%d"), "23"
-    else:
-        hour = f"{int(hour) - 1:02d}"
+    day, hour = _prev_hour(day, hour)
     f = _part(root, TABLE, day, hour)
     if not f:
         return None
