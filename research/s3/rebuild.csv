@@ -1,0 +1,6 @@
+conversion,windows,median_abs_bp,p95_abs_bp,max_abs_bp,within_0.5bp_pct,mean_bp
+none,193,2.284,6.054,7.766,13.0,2.762
+slow_level,193,0.186,0.712,1.278,87.6,0.0
+live_beta,193,0.184,0.598,1.12,89.6,0.011
+live_beta_60s_median,193,0.183,0.618,1.017,89.1,0.013
+coinbase,193,0.209,0.69,1.466,86.0,0.008

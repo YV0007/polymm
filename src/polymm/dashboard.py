@@ -638,6 +638,43 @@ def nowcast_s2_section(s2_root: Path) -> tuple[dict, dict, list[dict]]:
     return {"s2_rebuild": reb, "s2_forecast": fc, "s2_mix": mix}, kpis, chk
 
 
+def nowcast_s3_section(s3_root: Path) -> tuple[dict, dict, list[dict]]:
+    """S3 of the nowcast plan (D-050): the settlement currency. Reads research/s3/*.csv written by
+    `polymm-feeds s3`; never recomputes. Headline: the USDT/USD level, how slowly it moves next to BTC,
+    the perp premium, and the settlement rebuild under each conversion."""
+    import csv
+
+    def rows(name):
+        f = s3_root / f"{name}.csv"
+        if not f.exists():
+            return []
+        out = []
+        for r in csv.DictReader(f.open()):
+            o = {}
+            for k, v in r.items():
+                try:
+                    o[k] = round(float(v), 4) if v not in ("", None) else None
+                except ValueError:
+                    o[k] = v
+            out.append(o)
+        return out
+
+    lv, ht, gp, rb = rows("beta_levels"), rows("beta_horizons"), rows("gaps"), rows("rebuild")
+    last = lv[-1] if lv else {}
+    h60 = next((r for r in ht if r.get("horizon_s") == 60), {})
+    perp = next((r for r in gp if r.get("gap") == "bn_perp − cb"), {})
+    none = next((r for r in rb if r.get("conversion") == "none"), {})
+    best = next((r for r in rb if r.get("conversion") == "live_beta_60s_median"), {})
+    kpis = {"s3_beta_last_day_bp": last.get("median_bp"), "s3_usdt_usd": last.get("usdt_usd_median"), "s3_beta_share_60s_pct": None if not h60 else round(100 * h60["beta_share_of_btc_std"], 2),
+            "s3_perp_premium_bp": perp.get("premium_bp"), "s3_rebuild_none_median_bp": none.get("median_abs_bp"), "s3_rebuild_best_median_bp": best.get("median_abs_bp"),
+            "s3_rebuild_best_max_bp": best.get("max_abs_bp")}
+    chk = []
+    if lv:
+        worst = max(abs(r.get("min_bp") or 0) for r in lv)
+        chk.append({"area": "nowcast", "check": "USDT/USD within 30 bp of the dollar on every day (S3 de-peg guard)", "result": f"worst {worst:.1f} bp", "ok": worst < 30})
+    return {"s3_gaps": gp, "s3_rebuild": rb, "s3_horizons": ht}, kpis, chk
+
+
 def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict[str, Path], tests: bool = True,
           q_root: Path = Path("reports/queue"), rw_root: Path = Path("reports/rewards"), sim_root: Path = Path("reports/sim"), diag_root: Path = Path("reports/sim_diag")) -> dict:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -729,6 +766,9 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
     s2_data, s2_kpis, s2_chk = nowcast_s2_section(repo / "research" / "s2")
     kpis.update(s2_kpis)
     chk += s2_chk
+    s3_data, s3_kpis, s3_chk = nowcast_s3_section(repo / "research" / "s3")
+    kpis.update(s3_kpis)
+    chk += s3_chk
     rec = recorder_health(data_dirs)
     chk += recorder_checks(rec)
     chk.append({"area": "code", "check": "test suite", "result": t["summary"], "ok": bool(t["passed"]) and not t["failed"]})
@@ -766,6 +806,7 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
         **n_data,
         **s1_data,
         **s2_data,
+        **s3_data,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
