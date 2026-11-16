@@ -167,7 +167,8 @@ def print_stats(secs: np.ndarray, O: dict) -> pl.DataFrame:
 def lag_kernel(secs: np.ndarray, y_lvl: np.ndarray, t0_ns: int, comp: np.ndarray) -> dict:
     """OLS of the oracle's change over second (s−1, s] on the composite's 200 ms changes from s − 3 s to
     s + 0.4 s. Coefficient j = how much of a composite move in that slice shows up in this second's
-    oracle change. Sum ≈ total pass-through; the coefficient-weighted mean slice time = the lag."""
+    oracle change. Pass-through = sum × 0.2 (the slice length); level lag = weighted centre − 0.5 s
+    (see the comment on units below)."""
     back = int(KERNEL_BACK_S * 10)
     edges = np.arange(-back, 5, KERNEL_STEP)  # bins relative to s: −30, −28, …, +4
     X = np.column_stack([at_seconds(t0_ns, comp, secs, b + KERNEL_STEP) - at_seconds(t0_ns, comp, secs, b) for b in edges[:-1]])
