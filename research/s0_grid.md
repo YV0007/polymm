@@ -253,6 +253,35 @@ Binance perp bbo as 0/24 because its hours were parsed by the earlier (killed) r
 grid has no sizes (the `best_bid_ask` event carries none; the replayed book does, D-035) and so no
 microprice yet.
 
+## 7b. How BTC prices move: fat tails, signature plot, time of day
+
+Chart: `research/s0/returns.png`; numbers: `returns.csv`, `vol_by_hour.csv` (log returns of each source's
+microprice, inside that source's own clean windows, pooled over the three days).
+
+- **Fat tails, shrinking with horizon.** Excess kurtosis of Binance perp returns is 133 at 100 ms, 28 at 1 s,
+  7 at 10 s and about 5 at 1–5 min (a Gaussian has 0). Moves beyond $4\sigma$ happen 0.7 % of the time at
+  1 min, about 100 times the Gaussian rate. Every venue shows the same curve.
+- **Most of the 1-minute tail is the day changing pace.** Dividing each 1-minute return by its own hour's
+  $\sigma$ cuts the kurtosis from 6.2 to 1.6 (that $\sigma$ uses the same hour, so it is an upper bound on
+  what a volatility model can do). A trailing 10-minute $\sigma$, which is what a live model has, does not
+  help at all (6.3): volatility steps up abruptly, faster than a 10-minute window notices. At 1 s the tail
+  stays fat (21) whatever we divide by: those are single sweeps, not regimes.
+- **Signature plot below 1.** Variance per second measured from 100 ms returns is 64 % of the 5-minute value
+  on Binance, 60 % on Coinbase, 55 % on Hyperliquid; it reaches the plateau around 10–30 s. Short-horizon
+  returns are positively autocorrelated: a move arrives in several steps over seconds, the opposite of
+  bid–ask bounce. OKX is closest to a random walk (89 %). Chainlink's 1 s variance is 61 % of its 5-min value:
+  the oracle smooths.
+- **Time of day.** $\sigma$ of 1 s returns ranges 0.6–1.9 bp by UTC hour (mean of 2.5 days): quiet 05–07 and
+  10–12, busy 14–17 (US open at 14:30 UTC in winter) and around 02 and 22. Two of the three peaks are single
+  events on single days, so the shape is not reliable until a few weeks are in.
+
+**For the model:** (1) estimate $\sigma$ from returns of 10 s or longer, or correct for the
+autocorrelation; $\sigma$ from 1 s returns scaled by $\sqrt{T}$ is about 7 % too low for Binance and 22 %
+too low for Chainlink, and the binary price $\Phi(d_2)$ is directly sensitive to it. (2) The filter's
+process variance $q$ must move within minutes, not hours; a trailing window is too slow. (3) Errors and
+innovations will be heavy-tailed at sub-second scale, so the filter needs either a robust update (Student-t
+or a gate on outliers) or a jump term, or a single sweep drags the estimate.
+
 ## 8. First hints for the model (a teaser, not a result)
 
 Correlation of 100 ms log-returns of each source with Binance perp's, at lags −2 … +2 s, on the clean

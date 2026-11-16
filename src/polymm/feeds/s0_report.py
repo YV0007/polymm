@@ -435,6 +435,161 @@ def raw_to_grid_example(root: Path, when: str, n_raw: int = 6) -> dict:
 # ---- driver ----------------------------------------------------------------------------------------
 
 
+# ---- 7. price-move distribution: fat tails, signature plot, intraday vol ----------------------------
+
+RET_SOURCES = ["bn_perp", "okx", "cb", "hl", "chainlink"]
+HORIZONS_S = [0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300]
+
+
+def _logp_day(root: Path, ws: pl.DataFrame, day: str, s: str) -> tuple[np.ndarray, np.ndarray]:
+    """Grid time and log price of one source, NaN outside its own clean windows.
+
+    Why per-source clean (not the joint mask): these are single-venue statistics; requiring all six
+    venues clean would throw away a venue's good minutes because another one reconnected."""
+    g = read_day(root, day, [PRICE[s]])
+    if not g.height:
+        return np.array([], dtype=np.int64), np.array([])
+    p = g[PRICE[s]].cast(pl.Float64).to_numpy().copy()
+    p[~(p > 0)] = np.nan
+    lp = np.log(p)
+    lp[~_clean_mask(ws, [s], g["t"]).to_numpy()] = np.nan
+    return g["t"].to_numpy(), lp
+
+
+def _rets(t: np.ndarray, lp: np.ndarray, k: int, overlap: bool) -> np.ndarray:
+    """Log returns over k grid steps, only where both ends are clean and exactly k steps apart.
+
+    Why the time check: a grid day can miss an hour (not built yet), and a difference across that
+    hole would be one enormous fake return, exactly the kind of point that fakes a fat tail."""
+    if len(t) <= k:
+        return np.array([])
+    r = lp[k:] - lp[:-k]
+    ok = (t[k:] - t[:-k] == k * STEP_NS) & np.isfinite(r)
+    if not overlap:
+        # Why non-overlapping for kurtosis: overlapping returns share increments, which biases
+        # higher moments; for variance (signature plot) overlap is fine and halves the noise.
+        ok &= (np.arange(len(r)) % k) == 0
+    return r[ok]
+
+
+def _exkurt(x: np.ndarray) -> float:
+    x = x - x.mean()
+    m2 = np.mean(x ** 2)
+    return float(np.mean(x ** 4) / m2 ** 2 - 3.0) if m2 > 0 else float("nan")
+
+
+def returns_stats(root: Path, ws: pl.DataFrame, days: list[str]) -> tuple[pl.DataFrame, dict]:
+    """Per source and horizon: σ (bp), excess kurtosis, share of |z| > 4 and of zero moves,
+    and variance per second (for the signature plot). Pooled over days."""
+    rows, keep = [], {}
+    for s in RET_SOURCES:
+        tl = [_logp_day(root, ws, d, s) for d in days]
+        for h in HORIZONS_S:
+            k = int(round(h / (STEP_NS / NS)))
+            if s == "chainlink" and h < 1:
+                continue  # Why: Chainlink updates once a second; sub-second returns are ~all zero
+            r_no = np.concatenate([_rets(t, lp, k, False) for t, lp in tl])
+            r_ov = np.concatenate([_rets(t, lp, k, True) for t, lp in tl])
+            if len(r_no) < 200:
+                continue
+            sd = r_no.std()
+            z = (r_no - r_no.mean()) / sd if sd > 0 else r_no * 0
+            rows.append({"source": s, "h_s": h, "n": len(r_no), "sigma_bp": round(sd * 1e4, 3),
+                         "exkurt": round(_exkurt(r_no), 1), "p_abs_z_gt4": round(float(np.mean(np.abs(z) > 4)), 5),
+                         "zero_share": round(float(np.mean(r_no == 0)), 3),
+                         "var_per_s_bp2": float(np.mean(r_ov ** 2) * 1e8 / h)})
+            if s == "bn_perp" and h in (0.1, 1, 60):
+                keep[h] = z
+    st = pl.DataFrame(rows)
+    # intraday: σ of 1 s Binance perp returns per UTC hour and day
+    hv = []
+    for d in days:
+        t, lp = _logp_day(root, ws, d, "bn_perp")
+        if not len(t):
+            continue
+        r = lp[10:] - lp[:-10]
+        ok = (t[10:] - t[:-10] == 10 * STEP_NS) & np.isfinite(r)
+        hr = ((t[10:] // NS) % 86400) // 3600
+        for h in np.unique(hr[ok]):
+            x = r[ok & (hr == h)]
+            if len(x) > 600:
+                hv.append({"day": d, "hour": int(h), "sigma_1s_bp": round(float(np.sqrt(np.mean(x ** 2))) * 1e4, 3), "n": len(x)})
+    return st, {"z": keep, "hourly": pl.DataFrame(hv)}
+
+
+def plot_returns(st: pl.DataFrame, extra: dict, out: Path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(2, 2, figsize=(13, 9))
+    # (a) standardised Binance perp returns vs a Gaussian, log density
+    a = ax[0, 0]
+    bins = np.linspace(-12, 12, 97)
+    mid = (bins[1:] + bins[:-1]) / 2
+    for h, c in ((0.1, "#d62728"), (1, "#1f77b4"), (60, "#2ca02c")):
+        z = extra["z"].get(h)
+        if z is None:
+            continue
+        cnt, _ = np.histogram(z, bins=bins)
+        dens = cnt / (len(z) * (bins[1] - bins[0]))
+        k = st.filter((pl.col("source") == "bn_perp") & (pl.col("h_s") == h))["exkurt"].item()
+        keep = cnt >= 3  # Why: a bin with 1–2 returns draws a flat "floor" that is sample size, not shape
+        a.semilogy(mid[keep], dens[keep], ".-", color=c, ms=3, lw=1, label=f"{h:g} s returns (excess kurtosis {k:.0f})")
+    a.semilogy(mid, np.exp(-mid ** 2 / 2) / np.sqrt(2 * np.pi), "k--", lw=1, label="Gaussian")
+    a.set_ylim(1e-7, 1)
+    a.set_xlabel("return / its own σ")
+    a.set_ylabel("density (log)")
+    a.set_title("Binance perp: tails vs a Gaussian")
+    a.legend(fontsize=8)
+    # (b) excess kurtosis vs horizon
+    b = ax[0, 1]
+    for s in RET_SOURCES:
+        x = st.filter(pl.col("source") == s).sort("h_s")
+        b.loglog(x["h_s"], x["exkurt"], "o-", color=COLOR[s], ms=4, label=LABEL[s])
+    b.set_xlabel("return horizon, s (log)")
+    b.set_ylabel("excess kurtosis (log; Gaussian = 0)")
+    b.set_title("Fat tails shrink as the horizon grows")
+    b.legend(fontsize=8)
+    # (c) signature plot: variance per second relative to the 5-minute value
+    c = ax[1, 0]
+    for s in RET_SOURCES:
+        x = st.filter(pl.col("source") == s).sort("h_s")
+        ref = x.filter(pl.col("h_s") == 300)["var_per_s_bp2"]
+        if not ref.len():
+            continue
+        c.semilogx(x["h_s"], x["var_per_s_bp2"] / ref.item(), "o-", color=COLOR[s], ms=4, label=LABEL[s])
+    c.axhline(1, color="k", lw=0.8)
+    c.set_xlabel("sampling interval, s (log)")
+    c.set_ylabel("variance per second / 5-min value")
+    c.set_title("Signature plot: 1 = random walk, >1 = noise, <1 = smoothing or lag")
+    c.legend(fontsize=8)
+    # (d) intraday σ
+    d = ax[1, 1]
+    hv = extra["hourly"]
+    if hv.height:
+        for day in hv["day"].unique().sort():
+            x = hv.filter(pl.col("day") == day).sort("hour")
+            d.plot(x["hour"], x["sigma_1s_bp"], lw=0.8, alpha=0.6, label=day)
+        m = hv.group_by("hour").agg(pl.col("sigma_1s_bp").mean()).sort("hour")
+        d.plot(m["hour"], m["sigma_1s_bp"], "k-", lw=2.2, label="mean")
+    # Why 14:30 / 21:00: US equities open 09:30 and close 16:00 New York time, which is UTC-5 in
+    # winter (UTC-4 in summer, so the lines move an hour earlier from March to November).
+    for hh, lab in ((14.5, "US open"), (21, "US close")):
+        d.axvline(hh, color="grey", lw=0.7, ls="--")
+        d.text(hh + 0.15, d.get_ylim()[0] + 0.03, lab, fontsize=7, color="grey", va="bottom")
+    d.set_xlabel("UTC hour")
+    d.set_ylabel("σ of 1 s returns, bp")
+    d.set_title("Binance perp volatility by hour of day")
+    d.set_xticks(range(0, 24, 2))
+    d.legend(fontsize=7, loc="upper center", ncol=2)
+    for x in ax.flat:
+        x.grid(alpha=0.3, which="both")
+    fig.tight_layout()
+    fig.savefig(out / "returns.png", dpi=110)
+    plt.close(fig)
+
+
 def _md(df: pl.DataFrame) -> str:
     if not df.height:
         return "_(empty)_\n"
@@ -477,6 +632,10 @@ def run(root: Path, days: list[str], out: Path, example: str | None = None) -> P
     md += ["## Anomaly counts", _md(an)]
     ll = leadlag_teaser(root, ws, days)
     md += ["## Lead–lag teaser (100 ms return correlation vs Binance perp; + = source lags)", _md(ll)]
+    rs, rx = returns_stats(root, ws, days)
+    md += ["## Price-move distribution (per-source clean, pooled days)", _md(rs.drop("var_per_s_bp2")),
+           "## Binance perp σ of 1 s returns by UTC hour", _md(rx["hourly"])]
+    plot_returns(rs, rx, out)
     when = example or busiest_10s(root, days[-1])
     ex = plot_example(root, when, out)
     md += [f"## Example window: {when}Z (busiest 10 s of {days[-1]} by Binance perp range)"]
@@ -490,7 +649,7 @@ def run(root: Path, days: list[str], out: Path, example: str | None = None) -> P
         else:
             md += [_md(v)]
     (out / "tables.md").write_text("\n".join(md))
-    for name, df in (("coverage", cov), ("intersection", inter), ("staleness_pooled", staleness_pooled(st)), ("age", age), ("gaps", gaps), ("anomalies", an), ("leadlag_teaser", ll)):
+    for name, df in (("coverage", cov), ("intersection", inter), ("staleness_pooled", staleness_pooled(st)), ("age", age), ("gaps", gaps), ("anomalies", an), ("leadlag_teaser", ll), ("returns", rs), ("vol_by_hour", rx["hourly"])):
         if df.height:
             df.write_csv(out / f"{name}.csv")
     return out / "tables.md"
