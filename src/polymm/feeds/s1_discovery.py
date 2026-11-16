@@ -698,6 +698,69 @@ def plot_pm(aggr: pl.DataFrame, aggm: pl.DataFrame, stale_ms: float, out: Path) 
     plt.close(fig)
 
 
+def plot_pm_vs_btc(pmr: pl.DataFrame, stale_ms: float, out: Path, order_ms: float = 25.0) -> None:
+    """The ≥ 1 bp perp jump and the Polymarket mid on ONE axis, each as a share of its own 5 s move,
+    with the window we could act in: from our order landing (our perp staleness + one-way order path,
+    D-031) to the book's half-way point. Below: ¢ per bp still missing from the book.
+    Why one normalised axis and not two y-scales: bp and ¢ are different units, and a second axis would
+    make the reader compare positions that mean nothing; shares of the final move compare directly."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    h = pmr.filter(pl.col("thr_bp") == 1.0)
+    if not h.height:
+        return
+    g = (h.group_by("h_ms").agg(pl.col("resp_cents_per_bp").mean().alias("pm"), (pl.col("resp_cents_per_bp").std() / pl.len().sqrt()).alias("pm_se"),
+                                pl.col("perp_own").mean().alias("btc"), (pl.col("perp_own").std() / pl.len().sqrt()).alias("btc_se"), pl.col("n").sum().alias("n")).sort("h_ms"))
+    x = g["h_ms"].to_numpy()
+    pm, pse, btc, bse = (g[c].to_numpy() for c in ("pm", "pm_se", "btc", "btc_se"))
+    PM5, B5 = pm[-1], btc[-1]
+    SEE, ORDER = stale_ms, stale_ms + order_ms
+    t50 = float(np.interp(0.5, pm[x >= 0] / PM5, x[x >= 0]))
+    fpm = lambda t: float(np.interp(t, x, pm))  # noqa: E731
+    fig, (a, b) = plt.subplots(2, 1, figsize=(11, 8.2), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
+    for ax in (a, b):
+        ax.axvspan(ORDER, t50, color="#2ca02c", alpha=0.10, lw=0)
+        ax.axvline(0, color="grey", lw=0.6)
+        ax.axvline(SEE, color="k", lw=1.1, ls="--")
+        ax.axvline(ORDER, color="#2ca02c", lw=1.1, ls="--")
+        ax.axvline(t50, color=COLOR["pm"], lw=1.1, ls=":")
+    a.plot(x, btc / B5, color=COLOR[BASE], lw=2.2, label="Binance perp (BTC): its own move")
+    a.fill_between(x, (btc - 2 * bse) / B5, (btc + 2 * bse) / B5, color=COLOR[BASE], alpha=0.15, lw=0)
+    a.plot(x, pm / PM5, color=COLOR["pm"], lw=2.2, label="Polymarket 15m Up mid")
+    a.fill_between(x, (pm - 2 * pse) / PM5, (pm + 2 * pse) / PM5, color=COLOR["pm"], alpha=0.18, lw=0)
+    a.axhline(0, color="grey", lw=0.5)
+    a.axhline(1, color="grey", lw=0.5, ls=":")
+    yb, yp = float(np.interp(ORDER, x, btc)) / B5, fpm(ORDER) / PM5
+    a.annotate("", xy=(ORDER + 15, yb), xytext=(ORDER + 15, yp), arrowprops=dict(arrowstyle="<->", color="#2ca02c", lw=1.6))
+    a.text(ORDER + 45, (yb + yp) / 2, f"gap when our order lands:\nBTC {100 * yb:.0f} % done, book {100 * yp:.0f} % done", fontsize=9, color="#2ca02c", va="center")
+    a.text(SEE - 10, 1.08, f"we see the\njump ({SEE:.0f} ms)", ha="right", fontsize=8.5)
+    a.text(ORDER + 10, 1.08, f"our order can\nland (~{ORDER:.0f} ms)", ha="left", fontsize=8.5, color="#2ca02c")
+    a.text(t50 + 15, 0.30, f"book half-way\n(~{t50:.0f} ms)", fontsize=8.5, color=COLOR["pm"])
+    a.set_ylim(-0.25, 1.2)
+    a.set_ylabel("share of the 5-second move done\n(each line on its own scale: 1 = where it ends at 5 s)")
+    a.set_title(f"After a ≥ 1 bp Binance perp jump: BTC moves at once, the Polymarket book follows over ~1 s\n"
+                f"({int(g['n'][0]):,} jumps, {h['hour'].len() // len(x)} h, venue clocks; bands ± 2 SE across hours)", fontsize=10.5)
+    a.legend(loc="lower right", fontsize=9)
+    xf = np.linspace(-PRE * 100, 3000, 4001)  # fine grid so the shaded window follows the curve
+    missf = PM5 - np.interp(xf, x, pm)
+    b.plot(xf, missf, color=COLOR["pm"], lw=2.2)
+    sel = (xf >= ORDER) & (xf <= t50)
+    b.fill_between(xf[sel], 0, missf[sel], color="#2ca02c", alpha=0.22, lw=0, label="window we could act in")
+    b.axhline(0, color="grey", lw=0.5)
+    for t, c, ha, dx in ((SEE, "k", "right", -20), (ORDER, "#2ca02c", "left", 25), (t50, COLOR["pm"], "left", 25)):
+        b.plot([t], [PM5 - fpm(t)], "o", color=c, ms=6)
+        b.text(t + dx, PM5 - fpm(t) + 0.05, f"{PM5 - fpm(t):.2f} ¢", fontsize=8.5, color=c, ha=ha)
+    b.set_ylabel("¢ per bp of BTC move\nstill missing from the book")
+    b.set_xlabel("ms after the Binance jump (Binance stamp → Polymarket server stamp)")
+    b.set_xlim(-PRE * 100, 3000)
+    b.legend(loc="upper right", fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out / "pm_vs_btc.png", dpi=140)
+    plt.close(fig)
+
+
 # ---- run ------------------------------------------------------------------------------------------
 
 
@@ -796,6 +859,7 @@ def run(root: Path, days: list[str], out: Path, hy_hours: list[str] | None = Non
     stale = st.filter(pl.col("source") == BASE)
     stale_ms = float(np.average(stale["p50"], weights=stale["n"])) if stale.height else float("nan")
     plot_pm(aggr, aggm, stale_ms, out)
+    plot_pm_vs_btc(pmr, stale_ms, out)
     pm_rows = []
     for thr in (1.0, 2.0, 5.0):
         g = aggr.filter(pl.col("thr_bp") == thr).sort("h_ms")
