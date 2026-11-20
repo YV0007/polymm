@@ -675,6 +675,113 @@ def nowcast_s3_section(s3_root: Path) -> tuple[dict, dict, list[dict]]:
     return {"s3_gaps": gp, "s3_rebuild": rb, "s3_horizons": ht}, kpis, chk
 
 
+def nowcast_s4_section(s4_root: Path) -> tuple[dict, dict, list[dict]]:
+    """S4 step 1 of the nowcast plan (D-051): the static composite. Reads research/s4/*.csv written by
+    `polymm-feeds s4`; never recomputes. Headline: RMSE vs the Chainlink print on the lockbox day for the
+    Binance perp alone and for the composite, the skill with its band, the weights, the settlement rebuild."""
+    import csv
+
+    def rows(name):
+        f = s4_root / f"{name}.csv"
+        if not f.exists():
+            return []
+        out = []
+        for r in csv.DictReader(f.open()):
+            o = {}
+            for k, v in r.items():
+                try:
+                    o[k] = round(float(v), 4) if v not in ("", None) else None
+                except ValueError:
+                    o[k] = v
+            out.append(o)
+        return out
+
+    sc, rb, wt, vn = rows("scores"), rows("rebuild"), rows("weights"), rows("venues")
+    if not sc:
+        return {}, {}, []
+    lock = [r for r in sc if r.get("fold") == "lockbox"]
+    day = lock[0]["day"] if lock else None
+    get = lambda rr, rung: next((r for r in rr if r.get("rung") == rung and r.get("day") == day), {})
+    r0, r1, best = get(sc, "R0 perp mid, no lag"), get(sc, "R1 perp micro, lag"), get(sc, "R2s least squares, smoothed")
+    tb, t1 = get(rb, "R2s least squares, smoothed"), get(rb, "R1 perp micro, lag")
+    w = next((r for r in wt if r.get("day") == day and r.get("method") == "w_ls_smooth"), {})
+    kpis = {"s4_lockbox": day, "s4_rmse_perp_bp": r1.get("rmse_bp"), "s4_rmse_perp_mid_bp": r0.get("rmse_bp"), "s4_rmse_comp_bp": best.get("rmse_bp"),
+            "s4_skill_vs_perp": best.get("skill_vs_R1"), "s4_skill_vs_perp_lo": best.get("skill_vs_R1_lo"), "s4_skill_vs_perp_hi": best.get("skill_vs_R1_hi"),
+            "s4_rmse_comp_c_30s": best.get("rmse_c_30s"), "s4_rmse_perp_c_30s": r1.get("rmse_c_30s"),
+            "s4_rebuild_comp_max_bp": tb.get("max_abs_bp"), "s4_rebuild_perp_max_bp": t1.get("max_abs_bp"),
+            "s4_w_cb": w.get("cb"), "s4_w_spot": w.get("bn_spot"), "s4_w_perps": None if not w else round((w.get("bn_perp") or 0) + (w.get("okx") or 0) + (w.get("bybit") or 0), 4)}
+    chk = []
+    tests = [r for r in sc if r.get("rung") == "R2s least squares, smoothed"]
+    if tests:
+        chk.append({"area": "nowcast", "check": "S4 composite beats the Binance perp vs Chainlink on every scored day (skill band above 0)",
+                    "result": ", ".join(f"{r['day']}: {r['skill_vs_R1']:.2f} [{r['skill_vs_R1_lo']:.2f}, {r['skill_vs_R1_hi']:.2f}]" for r in tests),
+                    "ok": all((r.get("skill_vs_R1_lo") or -1) > 0 for r in tests)})
+    return {"s4_scores": sc, "s4_rebuild": rb, "s4_weights": wt, "s4_venues": vn}, kpis, chk
+
+
+def nowcast_s5_section(s5_root: Path) -> tuple[dict, dict, list[dict]]:
+    """S5 steps 2–4 of the nowcast plan (D-052): the nowcast in contract units, κ(h) against the book, and the
+    simulator rerun. Reads research/s5/*.csv written by `polymm-feeds s5`; never recomputes. Headline on the
+    lockbox day: κ(1 s) with its band, the book's catch-up on the model's move, the gap to the book, the Brier
+    difference to the book; and rung 3's market-making edge (①+②+④, pessimistic) base vs the lead variant."""
+    import csv
+
+    def rows(name):
+        f = s5_root / f"{name}.csv"
+        if not f.exists():
+            return []
+        out = []
+        for r in csv.DictReader(f.open()):
+            o = {}
+            for k, v in r.items():
+                try:
+                    o[k] = round(float(v), 4) if v not in ("", None) else None
+                except ValueError:
+                    o[k] = v
+            out.append(o)
+        return out
+
+    kap, cu, gap, cal, lam, sim, dl = rows("kappa"), rows("catchup"), rows("book_gap"), rows("calibration"), rows("lambda"), rows("sim_rung3"), rows("delta_check")
+    if not kap:
+        return {}, {}, []
+    day = next((r["day"] for r in lam if r.get("fold") == "lockbox"), kap[-1]["day"])
+    k1 = next((r for r in kap if r["day"] == day and r["version"] == "b" and r["horizon"] == "1 s"), {})
+    k5 = next((r for r in kap if r["day"] == day and r["version"] == "b" and r["horizon"] == "5 s"), {})
+    c1 = next((r for r in cu if r["day"] == day and r.get("horizon_s") == 1.0), {})
+    c10 = next((r for r in cu if r["day"] == day and r.get("horizon_s") == 10.0), {})
+    g5 = next((r for r in gap if r["day"] == day and r["version"] == "b" and r["ttg"] == "> 5 min"), {})
+    br = next((r for r in cal if r["day"] == day and r["version"] == "b" and r["ttg"] == "all"), {})
+    d5 = next((r for r in dl if r["day"] == day and r["ttg"] == "> 5 min"), {})
+    kpis = {"s5_lockbox": day, "s5_lambda": next((r["lambda"] for r in lam if r["day"] == day), None),
+            "s5_kappa_1s": k1.get("kappa"), "s5_kappa_1s_lo": k1.get("kappa_lo"), "s5_kappa_1s_hi": k1.get("kappa_hi"), "s5_r2_oos_1s_pct": None if k1.get("r2_oos") is None else round(100 * k1["r2_oos"], 2),
+            "s5_kappa_5s": k5.get("kappa"), "s5_catchup_1s": c1.get("slope"), "s5_catchup_10s": c10.get("slope"), "s5_lead_slope_1s": d5.get("slope"),
+            "s5_gap_rms_c": g5.get("rms_gap_c"), "s5_gap_median_c": g5.get("median_abs_gap_c"), "s5_gap_beyond_half_spread_pct": None if not g5 else round(100 * g5["share_gap_beyond_half_spread"], 1),
+            "s5_brier_diff": br.get("brier_diff"), "s5_brier_diff_lo": br.get("brier_diff_lo"), "s5_brier_diff_hi": br.get("brier_diff_hi")}
+    chk = [{"area": "nowcast", "check": "S5 κ(1 s) band excludes 0 on every scored day (the book moves toward the nowcast at all)",
+            "result": ", ".join(f"{r['day']}: {r['kappa']:.3f} [{r['kappa_lo']:.3f}, {r['kappa_hi']:.3f}]" for r in kap if r["version"] == "b" and r["horizon"] == "1 s"),
+            "ok": all((r.get("kappa_lo") or -1) > 0 for r in kap if r["version"] == "b" and r["horizon"] == "1 s")}]
+    if sim:
+        pess = [r for r in sim if r["model"] == "pess"]
+        days = sorted({r["date"] for r in pess})
+        base = {r["date"]: r for r in pess if r["variant"] == "base"}
+        lead = {r["date"]: r for r in pess if str(r["variant"]).startswith("lead")}
+        if base and lead:
+            # Why only the days that have a lead run: the lead's c is fitted on the days before, so the first
+            # simulated day has none; comparing base over two days with lead over one would mix the days
+            days = [d for d in days if d in lead and d in base]
+            n = sum(base[d]["windows"] for d in days)
+            kpis["s5_sim_days"] = ", ".join(days)
+            kpis["s5_sim_base_mm_per_window"] = round(sum(base[d]["mm_edge"] for d in days) / n, 4)
+            kpis["s5_sim_lead_mm_per_window"] = round(sum(lead[d]["mm_edge"] for d in days) / n, 4)
+            kpis["s5_sim_lead_minus_base_per_window"] = round(sum(lead[d]["mm_minus_base_per_window"] * lead[d]["windows"] for d in days) / n, 4)
+            kpis["s5_sim_base_c2_per_share_c"] = round(sum(base[d]["c2_adverse"] for d in days) / max(sum(base[d]["shares"] for d in days), 1e-9) * 100, 3)
+            kpis["s5_sim_lead_c2_per_share_c"] = round(sum(lead[d]["c2_adverse"] for d in days) / max(sum(lead[d]["shares"] for d in days), 1e-9) * 100, 3)
+            chk.append({"area": "nowcast", "check": "S5 step 4: rung 3 with the lead nowcast does not lose vs base on ①+②+④ (pessimistic fills, paired by window)",
+                        "result": ", ".join(f"{d}: {lead[d]['mm_minus_base_per_window']:+.3f} ± {lead[d]['mm_minus_base_se'] or 0:.3f} $/window" for d in days if d in lead),
+                        "ok": all(lead[d]["mm_minus_base_per_window"] + 2 * (lead[d]["mm_minus_base_se"] or 0) >= 0 for d in days if d in lead)})
+    return {"s5_kappa": kap, "s5_catchup": cu, "s5_gap": gap, "s5_calibration": cal, "s5_sim": sim, "s5_lambda": lam}, kpis, chk
+
+
 def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict[str, Path], tests: bool = True,
           q_root: Path = Path("reports/queue"), rw_root: Path = Path("reports/rewards"), sim_root: Path = Path("reports/sim"), diag_root: Path = Path("reports/sim_diag")) -> dict:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -769,6 +876,12 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
     s3_data, s3_kpis, s3_chk = nowcast_s3_section(repo / "research" / "s3")
     kpis.update(s3_kpis)
     chk += s3_chk
+    s4_data, s4_kpis, s4_chk = nowcast_s4_section(repo / "research" / "s4")
+    kpis.update(s4_kpis)
+    chk += s4_chk
+    s5_data, s5_kpis, s5_chk = nowcast_s5_section(repo / "research" / "s5")
+    kpis.update(s5_kpis)
+    chk += s5_chk
     rec = recorder_health(data_dirs)
     chk += recorder_checks(rec)
     chk.append({"area": "code", "check": "test suite", "result": t["summary"], "ok": bool(t["passed"]) and not t["failed"]})
@@ -807,6 +920,8 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
         **s1_data,
         **s2_data,
         **s3_data,
+        **s4_data,
+        **s5_data,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")

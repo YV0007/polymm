@@ -107,7 +107,10 @@ def load_trades(root: Path, date: str, idx: pl.DataFrame, day_dir: Path) -> pl.D
     arrive after its first decrease; timed at the message, a sweep already under way when our
     probe landed would fill it (phantom fill), and a cancel triggered by the sweep's own first
     decrease would seem to beat it (audit 2026-11-09, finding 2)."""
-    tr = pl.read_parquet(str(root / "events" / "trades" / f"dt={date}" / "**" / "*.parquet")).join(idx, on="asset_id", how="inner")
+    # Why filter in the scan: with a token batch (D-037) only its tokens' trades are read; the inner
+    # join below would drop the others anyway, so the rows are the same
+    tr = (pl.scan_parquet(str(root / "events" / "trades" / f"dt={date}" / "**" / "*.parquet"))
+          .filter(pl.col("asset_id").is_in(idx["asset_id"].to_list())).collect().join(idx, on="asset_id", how="inner"))
     tr = to_yes_equivalent(tr)
     lk = linked_deltas(day_dir, idx)
     tr = (tr.join(lk, left_on=["ts_recv_ns", "yes"], right_on=["trade_ts_recv_ns", "yes"], how="left")
@@ -133,57 +136,130 @@ def load_book(day_dir: Path, yes: list[str]) -> pl.DataFrame:
     return tob.with_columns(_pk(pl.col("bid")).alias("bid_pk"), _pk(pl.col("ask")).alias("ask_pk")).sort("yes", "t")
 
 
-def checks(el: pl.DataFrame, tr: pl.DataFrame, tob: pl.DataFrame) -> dict:
-    """Q0 checks. (1) continuity: each update's size_before equals the previous size_after at
-    that level (else the stream skipped something and x would drift); (2) how much traded volume
-    is linked to a book decrease (unlinked volume is invisible to the queue: conservative);
-    (3) pseudo-L3 match rate; (4) churn mix."""
+def check_parts(el: pl.DataFrame, tr: pl.DataFrame) -> dict:
+    """The additive pieces of the Q0 checks (counts, volumes, the matched lifetimes). Token
+    batches of one day have disjoint levels, so their parts add up to the whole day's (D-037)."""
     prev = el["L"].shift(1)
     same = el["level"] == el["level"].shift(1)
     brk = ((el["Lb"] - prev).abs() > 1e-6) & same
-    n_cancel = int(((el["res"] < 0)).sum())
     pure_cancel = (el["res"] < 0) & (el["cons"] == 0)
-    out = {
-        "level_updates": el.height,
-        "levels": int(el["level"].n_unique()),
-        "continuity_break_share": round(float(brk.sum()) / max(int(same.sum()), 1), 5),
-        "trade_volume": round(float(tr["v"].sum()), 1),
-        "linked_volume_share": round(float(el["cons"].sum()) / max(float(tr["v"].sum()), 1e-9), 4),
-        "add_volume": round(float(el.filter(pl.col("res") > 0)["res"].sum()), 1),
-        "cancel_volume": round(float(-el.filter(pl.col("res") < 0)["res"].sum()), 1),
-        "consumed_volume": round(float(el["cons"].sum()), 1),
-        "cancels": n_cancel,
-        "pseudo_l3_match_share": round(float((el["addt"] >= 0).sum()) / max(int(pure_cancel.sum()), 1), 4),
-        "pseudo_l3_match_volume_share": round(float(-el.filter(pl.col("addt") >= 0)["res"].sum())
-                                              / max(float(-el.filter(pure_cancel)["res"].sum()), 1e-9), 4),
+    return {
+        "level_updates": el.height, "levels": int(el["level"].n_unique()) if el.height else 0,
+        "brk": int(brk.sum() or 0), "same": int(same.sum() or 0),
+        "trade_volume": float(tr["v"].sum()), "cons": float(el["cons"].sum()),
+        "add": float(el.filter(pl.col("res") > 0)["res"].sum()), "cancel": float(-el.filter(pl.col("res") < 0)["res"].sum()),
+        "cancels": int((el["res"] < 0).sum()), "matched": int((el["addt"] >= 0).sum()), "pure_cancels": int(pure_cancel.sum()),
+        "matched_vol": float(-el.filter(pl.col("addt") >= 0)["res"].sum()), "pure_cancel_vol": float(-el.filter(pure_cancel)["res"].sum()),
+        # lifetime of matched cancelled orders: the "flicker"; kept whole for exact quantiles
+        "life_ms": el.filter(pl.col("addt") >= 0).select(((pl.col("t") - pl.col("addt")) / 1e6).alias("ms"))["ms"],
     }
-    # median lifetime of matched cancelled orders: the "flicker" in one number
-    life = el.filter(pl.col("addt") >= 0).select(((pl.col("t") - pl.col("addt")) / 1e6).alias("ms"))["ms"]
+
+
+def checks_from_parts(parts: list[dict]) -> dict:
+    """Q0 checks. (1) continuity: each update's size_before equals the previous size_after at
+    that level (else the stream skipped something and x would drift); (2) how much traded volume
+    is linked to a book decrease (unlinked volume is invisible to the queue: conservative);
+    (3) pseudo-L3 match rate; (4) churn mix; (5) touch size match (touch_parts)."""
+    def S(k):
+        return sum(p[k] for p in parts)
+    out = {
+        "level_updates": S("level_updates"),
+        "levels": S("levels"),
+        "continuity_break_share": round(float(S("brk")) / max(S("same"), 1), 5),
+        "trade_volume": round(S("trade_volume"), 1),
+        "linked_volume_share": round(S("cons") / max(S("trade_volume"), 1e-9), 4),
+        "add_volume": round(S("add"), 1),
+        "cancel_volume": round(S("cancel"), 1),
+        "consumed_volume": round(S("cons"), 1),
+        "cancels": S("cancels"),
+        "pseudo_l3_match_share": round(float(S("matched")) / max(S("pure_cancels"), 1), 4),
+        "pseudo_l3_match_volume_share": round(S("matched_vol") / max(S("pure_cancel_vol"), 1e-9), 4),
+    }
+    life = pl.concat([p["life_ms"] for p in parts])
     if life.len():
         out["matched_life_ms_p50"] = round(float(life.median()), 1)
         out["matched_life_ms_p90"] = round(float(life.quantile(0.9)), 1)
+    if all("touch" in p for p in parts):
+        res = {}
+        for side in ("bid", "ask"):
+            ok, n = sum(p["touch"][side][0] for p in parts), sum(p["touch"][side][1] for p in parts)
+            res[side] = round(ok / n, 4) if n else None
+        out["touch_size_match"] = res
     return out
 
 
-def touch_size_check(el: pl.DataFrame, tob: pl.DataFrame, n: int = 20000, seed: int = 0) -> dict:
+def checks(el: pl.DataFrame, tr: pl.DataFrame, tob: pl.DataFrame) -> dict:
+    return checks_from_parts([check_parts(el, tr)])
+
+
+def touch_parts(el: pl.DataFrame, tob: pl.DataFrame, n: int = 20000, seed: int = 0) -> dict:
     """At random top-of-book instants: does the level stream's size at the best bid / ask equal
-    the replayed top of book's size? This is the x0 a back-of-queue probe would get."""
-    t = tob.filter(pl.col("bid_pk").is_between(50, 950) & pl.col("ask_pk").is_between(50, 950)).sample(n=min(n, tob.height), seed=seed)
+    the replayed top of book's size? This is the x0 a back-of-queue probe would get. Returns
+    (matches, instants read) per side, so token batches can add them up."""
+    t = tob.filter(pl.col("bid_pk").is_between(50, 950) & pl.col("ask_pk").is_between(50, 950))
+    k = min(n, tob.height, t.height)
+    if k <= 0:
+        return {"touch": {"bid": (0, 0), "ask": (0, 0)}}
+    t = t.sample(n=k, seed=seed)
     lv = el.select("t", "yes", "s", "pk", "L").sort("t")
     res = {}
     for side, pkc, szc in ((1, "bid_pk", "bid_sz"), (-1, "ask_pk", "ask_sz")):
         q = (t.select("t", "yes", pl.col(pkc).alias("pk"), pl.col(szc).alias("sz")).sort("t")
              .join_asof(lv.filter(pl.col("s") == side), on="t", by=["yes", "pk"], strategy="backward"))
         ok = ((q["L"] - q["sz"]).abs() <= 1e-6)
-        res["bid" if side == 1 else "ask"] = round(float(ok.mean()), 4)
-    return {"touch_size_match": res}
+        # Why count(): an instant with no level row is null, and the old mean() skipped nulls
+        res["bid" if side == 1 else "ask"] = (int(ok.sum() or 0), int(ok.count()))
+    return {"touch": res}
 
 
-def load_day(date: str, day_dir: Path, root: Path, idx: pl.DataFrame) -> dict:
-    yes = idx.filter(pl.col("oi") == 0)["yes"].unique().to_list()
+def touch_size_check(el: pl.DataFrame, tob: pl.DataFrame, n: int = 20000, seed: int = 0) -> dict:
+    p = touch_parts(el, tob, n, seed)["touch"]
+    return {"touch_size_match": {s: round(ok / m, 4) if m else None for s, (ok, m) in p.items()}}
+
+
+def token_sizes(day_dir: Path, yes: list[str]) -> pl.DataFrame:
+    """Per YES token: level updates, valid top-of-book rows, and those inside the touch check's
+    price range. Why: the two big per-day frames grow with these counts; the build packs tokens
+    into batches by them (D-037). Streaming group-bys, so this pass holds only the counts."""
+    lv = (pl.scan_parquet(str(day_dir / "replay" / "derived" / "events_labeled" / "**" / "*.parquet"))
+          .filter(pl.col("asset_id").is_in(yes) & (pl.col("label") != "unchanged"))
+          .group_by("asset_id").agg(pl.len().alias("n_lv")).collect(engine="streaming"))
+    bid, ask = _pk(pl.col("best_bid")), _pk(pl.col("best_ask"))
+    tb = (pl.scan_parquet(str(day_dir / "replay" / "derived" / "tob" / "**" / "*.parquet"))
+          .filter(pl.col("asset_id").is_in(yes) & pl.col("valid") & (pl.col("event_type") != "reconnect"))
+          .group_by("asset_id").agg(pl.len().alias("n_tob"), (bid.is_between(50, 950) & ask.is_between(50, 950)).sum().alias("n_touch"))
+          .collect(engine="streaming"))
+    return (pl.DataFrame({"yes": yes}).join(lv.rename({"asset_id": "yes"}), on="yes", how="left")
+            .join(tb.rename({"asset_id": "yes"}), on="yes", how="left").fill_null(0)
+            .with_columns(pl.col("n_lv").cast(pl.Int64), pl.col("n_tob").cast(pl.Int64), pl.col("n_touch").cast(pl.Int64)))
+
+
+def token_batches(sizes: pl.DataFrame, budget: int) -> list[list[str]]:
+    """Tokens in a fixed order (sorted ids), packed greedily into batches of ≤ budget rows
+    (level updates + top-of-book rows); a single token larger than the budget gets its own batch."""
+    out, cur, used = [], [], 0
+    for y, c in sizes.sort("yes").select("yes", (pl.col("n_lv") + pl.col("n_tob")).alias("c")).iter_rows():
+        if cur and used + c > budget:
+            out.append(cur)
+            cur, used = [], 0
+        cur.append(y)
+        used += c
+    if cur:
+        out.append(cur)
+    return out
+
+
+def load_day(date: str, day_dir: Path, root: Path, idx: pl.DataFrame, yes: list[str] | None = None, touch_n: int = 20000) -> dict:
+    """Everything a day's probes need. yes: only these YES tokens (a batch, D-037); None = all.
+    Why a batch is exact: a probe only ever reads its own token's levels, trades, book and fair."""
+    if yes is None:
+        yes = idx.filter(pl.col("oi") == 0)["yes"].unique().to_list()
+        sw = strict_windows(day_dir)
+    else:
+        idx = idx.filter(pl.col("yes").is_in(yes))
+        sw = strict_windows(day_dir).filter(pl.col("yes").is_in(yes))
     tr = load_trades(root, date, idx, day_dir)
     el = add_order_start(add_pseudo_l3(load_levels(day_dir, yes)), tr)
     tob = load_book(day_dir, yes)
-    sw = strict_windows(day_dir)
-    chk = checks(el, tr, tob) | touch_size_check(el, tob)
-    return {"levels": el, "trades": tr, "tob": tob, "windows": sw, "checks": chk}
+    parts = check_parts(el, tr) | touch_parts(el, tob, touch_n)
+    return {"levels": el, "trades": tr, "tob": tob, "windows": sw, "checks": checks_from_parts([parts]), "check_parts": parts}

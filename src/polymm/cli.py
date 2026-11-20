@@ -236,7 +236,7 @@ def cmd_queue(args) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
     qc = QueueConfig(dates=sorted(args.dates), fair_root=Path(args.fair_root), markouts_root=Path(args.markouts_root),
                      out=Path(args.out), data_dirs=[Path(d) for d in args.data], plot_dir=Path(args.plots_out),
-                     plots=not args.no_plots, reuse=args.reuse)
+                     plots=not args.no_plots, reuse=args.reuse, batch_rows=args.batch_rows)
     R = run_queue(qc)
     print(f"queue {', '.join(qc.dates)}: {R['probes']:,} probes, x* {R['x_star']}, our Gate A slice {R['gate_ours']} "
           f"in {R['seconds']} s; report {qc.out / 'summary.md'}")
@@ -371,6 +371,8 @@ def main(argv: list[str] | None = None) -> int:
     qu.add_argument("--data", nargs="+", default=["data_vps", "data"], help="event stores, in preference order")
     qu.add_argument("--plots-out", default="research/queue_fill")
     qu.add_argument("--reuse", action="store_true", help="reuse per-day probes.parquet (analysis-only rerun)")
+    qu.add_argument("--batch-rows", type=int, default=10_000_000,
+                    help="token batch size in level updates + top-of-book rows (memory per batch, D-037)")
     qu.add_argument("--no-plots", action="store_true")
     rw = sub.add_parser("rewards", help="liquidity rewards and fees: pools, our share, cost of resting, screen over every paying market (stage 6)")
     rw.add_argument("dates", nargs="+", help="recorded days for the pool markets we record (YYYY-MM-DD ...)")

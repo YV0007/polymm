@@ -41,6 +41,67 @@ def grouped_mean(df: pl.DataFrame, cols: list[str], by: list[str], weight: str |
     return pl.concat(out, how="diagonal_relaxed") if out else pl.DataFrame()
 
 
+STAT = ("_cl", "n", "W", "S")
+
+
+def cluster_sums(df: pl.DataFrame, cols: list[str], by: list[str], weight: str | None = None, cluster: str = "cluster") -> pl.DataFrame:
+    """The sufficient statistics of `grouped_mean`, one row per (group, col, cluster):
+    n rows, W = Σ w, S = Σ w x. Long table: by…, col, _cl, n, W, S.
+
+    Why this exists: mean and clustered SE need nothing else. Within a cluster c,
+        Σ_{i∈c} w_i (x_i − mean) = S_c − W_c · mean,
+    so SE² = G/(G−1) · Σ_c (S_c − W_c·mean)² / W². Sums over DISJOINT row sets (days, token
+    batches) therefore merge by adding them per (group, cluster) — also when one cluster (a Fed
+    market) spans several days — and `pooled_mean` gives the table `grouped_mean` would give on
+    all rows at once, without ever holding all rows (D-037)."""
+    out = []
+    w = pl.col(weight) if weight else pl.lit(1.0)
+    key = by or ["_all"]
+    if not by:
+        df = df.with_columns(pl.lit(1).alias("_all"))
+    for c in cols:
+        d = df.filter(pl.col(c).is_not_null() & pl.col(c).is_finite()).select(*key, pl.col(cluster).alias("_cl"), pl.col(c).alias("x"), w.alias("w"))
+        # Why drop rows with a null key: grouped_mean's inner joins drop such groups, so the
+        # pooled tables must not contain them either
+        d = d.drop_nulls(key)
+        if not d.height:
+            continue
+        g = (d.group_by(*key, "_cl").agg(pl.len().alias("n"), pl.col("w").sum().alias("W"), (pl.col("w") * pl.col("x")).sum().alias("S"))
+             .select(*key, pl.lit(c).alias("col"), "_cl", "n", "W", "S"))
+        out.append(g if by else g.drop("_all"))
+    return pl.concat(out, how="diagonal_relaxed") if out else pl.DataFrame()
+
+
+def merge_sums(s: pl.DataFrame) -> pl.DataFrame:
+    """Add up cluster sums of the same (group, cluster) — e.g. one day's token batches, or all days."""
+    if s is None or not s.height:
+        return pl.DataFrame()
+    keys = [c for c in s.columns if c not in STAT[1:]]
+    return s.group_by(keys).agg(pl.col("n").sum(), pl.col("W").sum(), pl.col("S").sum()).select(s.columns)
+
+
+def pooled_mean(s: pl.DataFrame) -> pl.DataFrame:
+    """Cluster sums (any number of row sets stacked) → the grouped_mean table: the same columns,
+    with the stat block n, n_clusters, mean, se where the sums block _cl, n, W, S stood. Every
+    other column (by…, col, and literals the caller added such as model, T, policy) is a key."""
+    if s is None or not s.height:
+        return pl.DataFrame()
+    keys = [c for c in s.columns if c not in STAT]
+    c = merge_sums(s)  # one row per (group, cluster), clusters merged across row sets
+    g = (c.group_by(keys).agg(pl.col("n").sum(), pl.col("W").sum(), pl.col("S").sum(), pl.len().alias("n_clusters"))
+         .with_columns((pl.col("S") / pl.col("W")).alias("mean")))
+    # Why nulls_equal: callers add literal null keys (latency's model / T / tau)
+    e = (c.join(g.select(*keys, "mean"), on=keys, how="inner", nulls_equal=True)
+         .group_by(keys).agg(((pl.col("S") - pl.col("W") * pl.col("mean")) ** 2).sum().alias("SS")))
+    g = g.join(e, on=keys, how="inner", nulls_equal=True).with_columns(
+        pl.when(pl.col("n_clusters") > 1)
+          .then((pl.col("SS") * pl.col("n_clusters") / (pl.col("n_clusters") - 1)).sqrt() / pl.col("W"))
+          .otherwise(None).alias("se"))
+    i = s.columns.index("_cl")
+    order = [k for k in s.columns[:i] if k not in STAT] + ["n", "n_clusters", "mean", "se"] + [k for k in s.columns[i:] if k not in STAT]
+    return g.select(order)
+
+
 def wide(t: pl.DataFrame, by: list[str]) -> pl.DataFrame:
     """col → mean / se columns side by side (one row per group)."""
     if not t.height:

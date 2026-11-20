@@ -7,6 +7,8 @@
   polymm-feeds s1      --days D1,D2 [--hy-hours 2026-11-14T02,...] [--out research/s1] [--lags 10]   price discovery (D-048)
   polymm-feeds s2      --days D1,D2 [--out research/s2]   the settlement price: oracles, TWAP rebuild, τ_eff law (D-049)
   polymm-feeds s3      --days D1,D2 [--out research/s3]   the settlement currency: USDT/USD, venue premiums, conversion test (D-050)
+  polymm-feeds s4      --days D1,D2,D3 [--out research/s4]   static composite: lags, noise, weights, walk-forward vs Chainlink (D-051)
+  polymm-feeds s5      --days D1,D2,D3 [--out research/s5] [--sim-days D2,D3]   nowcast in contract units, κ(h) vs the book, simulator rerun (D-052)
   polymm-feeds upload  [--root data] [--layers ...] [--prune-days N] [--dry]
   polymm-feeds fetch   --prefix feeds/tables/binance_perp_bbo/dt=2026-11-20 [--prefix ...] [--root data]
   polymm-feeds calendar [--from D --to D]
@@ -54,6 +56,14 @@ def main(argv: list[str] | None = None) -> None:
     s3 = sub.add_parser("s3")
     s3.add_argument("--days", required=True)
     s3.add_argument("--out", default="research/s3")
+    s4 = sub.add_parser("s4")
+    s4.add_argument("--days", required=True, help="the first day only trains; each later day is scored with parameters from the days before it")
+    s4.add_argument("--out", default="research/s4")
+    s5 = sub.add_parser("s5")
+    s5.add_argument("--days", required=True, help="the first day only trains λ and κ; each later day is scored with parameters from the days before it")
+    s5.add_argument("--out", default="research/s5")
+    s5.add_argument("--streams", default="reports/s5", help="per-day nowcast series for the simulator rerun (step 4), never in git")
+    s5.add_argument("--sim-days", default=None, help="comma list: rerun rung 3 in the simulator on these days with the nowcast as the fair value")
     u = sub.add_parser("upload")
     u.add_argument("--root", default=None, help="data root; default the config's data dir")
     u.add_argument("--layers", default=None, help="comma list; default raw,events,spot,reference,backfill,feeds")
@@ -116,6 +126,18 @@ def main(argv: list[str] | None = None) -> None:
         from .s3_currency import run
 
         print(run(data, a.days.split(","), Path(a.out)))
+    elif a.cmd == "s4":
+        from .s4_composite import run
+
+        print(run(data, a.days.split(","), Path(a.out)))
+    elif a.cmd == "s5":
+        from .s5_nowcast import run
+
+        print(run(data, a.days.split(","), Path(a.out), Path(a.streams)))
+        if a.sim_days:
+            from ..sim.nowcast import run as run_sim
+
+            print(run_sim(a.sim_days.split(","), Path(a.streams), Path(a.out)))
     elif a.cmd == "upload":
         from .upload import DEFAULT_LAYERS, run_upload
 

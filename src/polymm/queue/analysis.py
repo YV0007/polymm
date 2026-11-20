@@ -20,6 +20,10 @@ import polars as pl
 from ..markouts.engine import add_markouts
 from ..markouts.fills import NS
 from ..markouts.stats import grouped_mean, wide
+
+# Why `agg`: the table functions below run either on all rows at once (agg=grouped_mean, the
+# default every caller outside polymm queue uses) or on one day / token batch at a time
+# (agg=cluster_sums), returning additive sums that pool.py merges across days (D-037).
 from .engine import MODELS
 
 TAUS = (1, 5, 10, 30, 60)
@@ -127,34 +131,64 @@ def _eligible(m: str, T: int) -> pl.Expr:
         _filled_by(m, T) | (pl.col("t_stop") - pl.col("t_arr") >= T * NS) | pl.col("stop").is_in(["left_behind", "filled"]) | cancelled)
 
 
-def fill_prob(R: pl.DataFrame, by: list[str], models=MODELS, Ts=TS) -> pl.DataFrame:
+def fill_prob(R: pl.DataFrame, by: list[str], models=MODELS, Ts=TS, agg=grouped_mean) -> pl.DataFrame:
     out = []
     for m in models:
         for T in Ts:
             d = R.filter(_eligible(m, T)).with_columns(_filled_by(m, T).cast(pl.Float64).alias("y"))
-            g = grouped_mean(d, ["y"], by, cluster=CL)
+            g = agg(d, ["y"], by, cluster=CL)
             if g.height:
                 out.append(g.with_columns(pl.lit(m).alias("model"), pl.lit(T).alias("T")).drop("col"))
     return pl.concat(out) if out else pl.DataFrame()
 
 
-def stop_mix(R: pl.DataFrame) -> pl.DataFrame:
-    return (R.group_by("family", "design", "type", "stop").len()
+def stop_mix_counts(R: pl.DataFrame) -> pl.DataFrame:
+    return R.group_by("family", "design", "type", "stop").len()
+
+
+def stop_mix_table(c: pl.DataFrame) -> pl.DataFrame:
+    """Counts (any number of row sets stacked) → shares per (family, design, type)."""
+    keys = [k for k in c.columns if k != "len"]
+    return (c.group_by(keys).agg(pl.col("len").sum())
             .with_columns((pl.col("len") / pl.col("len").sum().over("family", "design", "type")).round(4).alias("share"))
             .sort("family", "design", "type", "stop"))
+
+
+def stop_mix(R: pl.DataFrame) -> pl.DataFrame:
+    return stop_mix_table(stop_mix_counts(R))
 
 
 def intensity(R: pl.DataFrame, m: str) -> tuple[pl.DataFrame, dict]:
     """λ(δ): fills per minute of resting time, by distance inside the fair value δ = h_dec (¢).
     Resting time ends at the first fill or the stop. Fit ln λ = ln A − k δ on δ ≥ 0 buckets
     (Poisson-weighted least squares: weight = number of fills)."""
+    g = intensity_table(intensity_cells(R, m))
+    return g, intensity_fit(g)
+
+
+def intensity_cells(R: pl.DataFrame, m: str) -> pl.DataFrame:
+    """Additive part of λ(δ): fills, resting nanoseconds (integer, so sums are exact) and probes
+    per (family, δ bucket)."""
     d = R.filter((pl.col("stop") != "rejected") & pl.col("h_dec").is_not_null()).with_columns(
         pl.when(pl.col(f"t_first_{m}") >= 0).then(pl.col(f"t_first_{m}")).otherwise(pl.col("t_stop")).alias("_end"),
         (pl.col(f"t_first_{m}") >= 0).cast(pl.Int64).alias("_f"),
         ((pl.col("h_dec") * 2).floor() / 2).clip(-2, 4).alias("delta"))
-    g = (d.group_by("family", "delta").agg(pl.col("_f").sum().alias("fills"),
-                                           ((pl.col("_end") - pl.col("t_arr")).sum() / NS / 60).alias("minutes"), pl.len().alias("n"))
-         .with_columns((pl.col("fills") / pl.col("minutes")).alias("lam_per_min"), pl.lit(m).alias("model")).sort("family", "delta"))
+    return (d.group_by("family", "delta").agg(pl.col("_f").sum().alias("fills"), (pl.col("_end") - pl.col("t_arr")).sum().alias("ns"),
+                                              pl.len().alias("n")).with_columns(pl.lit(m).alias("model")))
+
+
+def intensity_table(c: pl.DataFrame) -> pl.DataFrame:
+    """Cells (any number of row sets stacked) → fills per resting minute."""
+    keys = [k for k in c.columns if k not in ("fills", "ns", "n")]
+    g = c.group_by(keys).agg(pl.col("fills").sum(), pl.col("ns").sum(), pl.col("n").sum())
+    rest = [k for k in keys if k not in ("family", "delta", "model")]
+    return (g.with_columns((pl.col("ns") / NS / 60).alias("minutes"))
+            .with_columns((pl.col("fills") / pl.col("minutes")).alias("lam_per_min"))
+            .select("family", "delta", "fills", "minutes", "n", "lam_per_min", "model", *rest).sort("family", "delta"))
+
+
+def intensity_fit(g: pl.DataFrame) -> dict:
+    """ln λ = ln A − k δ on δ ≥ 0 buckets with ≥ 20 fills, Poisson-weighted least squares."""
     fit = {}
     for fam in g["family"].unique().to_list():
         x = g.filter((pl.col("family") == fam) & (pl.col("delta") >= 0) & (pl.col("fills") >= 20))
@@ -164,7 +198,7 @@ def intensity(R: pl.DataFrame, m: str) -> tuple[pl.DataFrame, dict]:
             yv = np.log(x["lam_per_min"].to_numpy())
             b = np.linalg.solve(X.T @ (w[:, None] * X), X.T @ (w * yv))
             fit[fam] = {"A_per_min": round(float(np.exp(b[0])), 4), "k_per_cent": round(float(-b[1]), 4), "buckets": x.height}
-    return g, fit
+    return fit
 
 
 # ------------------------------------------------------------------------------------------------
@@ -186,9 +220,13 @@ def fills_long(R: pl.DataFrame, models=MODELS) -> pl.DataFrame:
     return pl.concat(parts) if parts else pl.DataFrame()
 
 
-def toxicity(F: pl.DataFrame, by: list[str]) -> pl.DataFrame:
-    cols = ["h", "M1", "M10", "M60", "a1", "a10", "a60", "wait_s"]
-    return wide(grouped_mean(F.with_columns(pl.col("through").cast(pl.Float64)), cols + ["through"], by, cluster=CL), by)
+TOX_COLS = ["h", "M1", "M10", "M60", "a1", "a10", "a60", "wait_s", "through"]
+
+
+def toxicity(F: pl.DataFrame, by: list[str], agg=grouped_mean) -> pl.DataFrame:
+    t = agg(F.with_columns(pl.col("through").cast(pl.Float64)), TOX_COLS, by, cluster=CL)
+    # Why long for sums: cluster sums are pooled first and pivoted to wide afterwards (pool.py)
+    return wide(t, by) if agg is grouped_mean else t
 
 
 def back_of_queue_penalty(tox: pl.DataFrame, by: list[str]) -> pl.DataFrame:
@@ -199,7 +237,7 @@ def back_of_queue_penalty(tox: pl.DataFrame, by: list[str]) -> pl.DataFrame:
         (pl.col("a1") - pl.col("a1_front")).alias("D1"), (pl.col("a60") - pl.col("a60_front")).alias("D60"))
 
 
-def value(R: pl.DataFrame, by: list[str], models=MODELS, taus=(1, 60), rebate: bool = True) -> pl.DataFrame:
+def value(R: pl.DataFrame, by: list[str], models=MODELS, taus=(1, 60), rebate: bool = True, agg=grouped_mean) -> pl.DataFrame:
     """V per placement: filled within the probe's life → M(τ) (+ rebate), else 0. Probes whose
     fill has no τ markout (window/market ended first) are dropped for that τ."""
     out = []
@@ -215,7 +253,7 @@ def value(R: pl.DataFrame, by: list[str], models=MODELS, taus=(1, 60), rebate: b
             d = (R.filter((pl.col("stop") != "rejected") & (pl.col("t_arr") + (60 + k) * NS <= pl.col("t_hi")))
                  .filter((pl.col(f"t_first_{m}") < 0) | pl.col(f"M{k}_fair_{m}").is_not_null())
                  .with_columns(pl.when(pl.col(f"t_first_{m}") >= 0).then(Mk).otherwise(0.0).alias("V")))
-            g = grouped_mean(d, ["V"], by, cluster=CL)
+            g = agg(d, ["V"], by, cluster=CL)
             if g.height:
                 out.append(g.drop("col").with_columns(pl.lit(m).alias("model"), pl.lit(k).alias("tau"), pl.lit(rebate).alias("rebate")))
     return pl.concat(out) if out else pl.DataFrame()
@@ -236,16 +274,16 @@ def x_star(V: pl.DataFrame) -> dict:
 # ------------------------------------------------------------------------------------------------
 # latency, the Gate A slice for our own orders, capacity
 # ------------------------------------------------------------------------------------------------
-def latency(R: pl.DataFrame, models=("pess", "matched")) -> pl.DataFrame:
+def latency(R: pl.DataFrame, models=("pess", "matched"), agg=grouped_mean) -> pl.DataFrame:
     """Spread openings: we try to step into the gap at latency L. Did someone get there first
     (x0 > 0), were we rejected (the gap closed), and what was the placement worth?"""
     d = R.filter(pl.col("design") == "opening")
     if not d.height:
         return pl.DataFrame()
-    a = grouped_mean(d.with_columns((pl.col("stop") == "rejected").cast(pl.Float64).alias("rejected"),
+    a = agg(d.with_columns((pl.col("stop") == "rejected").cast(pl.Float64).alias("rejected"),
                                     (pl.col("x0") > 0).cast(pl.Float64).alias("beaten")), ["rejected", "beaten"], ["family", "lat_ms"], cluster=CL)
-    b = fill_prob(d, ["family", "lat_ms"], models=models, Ts=(1, 10, 60))
-    v = value(d, ["family", "lat_ms"], models=models)
+    b = fill_prob(d, ["family", "lat_ms"], models=models, Ts=(1, 10, 60), agg=agg)
+    v = value(d, ["family", "lat_ms"], models=models, agg=agg)
     return pl.concat([a.with_columns(pl.lit(None, pl.String).alias("model"), pl.lit(None, pl.Int32).alias("T"), pl.lit(None, pl.Int32).alias("tau")),
                       b.with_columns(pl.lit("P_fill").alias("col"), pl.lit(None, pl.Int32).alias("tau")),
                       v.with_columns(pl.lit("V").alias("col"), pl.lit(None, pl.Int32).alias("T")).drop("rebate")], how="diagonal_relaxed")
@@ -255,17 +293,25 @@ def gate_ours(R: pl.DataFrame, test_days: list[str], min_clusters: int = 10) -> 
     """Gate A's slice (quoted spread > 5¢) for OUR orders: step into the gap (improve, 128 ms,
     grid + openings). Positive placement value without the rebate at 95 % on every held-out day,
     at τ* = 1 s and at 60 s, under the pessimistic AND the matched cancel model."""
+    T = gate_table(R)
+    if not T.height:
+        return pl.DataFrame(), {"no_rebate": "NO DATA", "with_rebate": "NO DATA"}
+    return T.sort("rebate", "model", "tau", "date"), gate_verdict(T, test_days, min_clusters)
+
+
+def gate_table(R: pl.DataFrame, agg=grouped_mean) -> pl.DataFrame:
+    """The placements behind the Gate A slice: value per day, with and without the rebate."""
     d = R.filter((pl.col("type") == "improve") & (pl.col("lat_ms") == 128) & (pl.col("spread_b") == ">5c") & (pl.col("family") == "btc_15m"))
     if not d.height:
-        return pl.DataFrame(), {"no_rebate": "NO DATA", "with_rebate": "NO DATA"}
-    rows = []
-    for reb in (False, True):
-        V = value(d, ["date"], models=("pess", "matched"), rebate=reb)
-        rows.append(V)
+        return pl.DataFrame()
+    rows = [value(d, ["date"], models=("pess", "matched"), rebate=reb, agg=agg) for reb in (False, True)]
     rows = [r for r in rows if r.height]
-    if not rows:
-        return pl.DataFrame(), {"no_rebate": "NO DATA", "with_rebate": "NO DATA"}
-    T = pl.concat(rows)
+    return pl.concat(rows) if rows else pl.DataFrame()
+
+
+def gate_verdict(T: pl.DataFrame | None, test_days: list[str], min_clusters: int = 10) -> dict:
+    if T is None or not T.height:
+        return {"no_rebate": "NO DATA", "with_rebate": "NO DATA"}
     verdict = {}
     for reb in (False, True):
         ok = True
@@ -276,10 +322,14 @@ def gate_ours(R: pl.DataFrame, test_days: list[str], min_clusters: int = 10) -> 
                     if not r.height or r["se"][0] is None or r["n_clusters"][0] < min_clusters or r["mean"][0] - 1.96 * r["se"][0] <= 0:
                         ok = False
         verdict["with_rebate" if reb else "no_rebate"] = "PASS" if ok else "FAIL"
-    return T.sort("rebate", "model", "tau", "date"), verdict
+    return verdict
 
 
 def capacity(R: pl.DataFrame, m: str = "matched", q: int = 50) -> pl.DataFrame:
+    return capacity_table(capacity_cells(R, m, q))
+
+
+def capacity_cells(R: pl.DataFrame, m: str = "matched", q: int = 50) -> pl.DataFrame:
     """Spread openings at 128 ms, per day and spread bucket: how many, how many filled, and the
     USD a q-share order stepping into each gap would have made (filled shares × 60 s markout incl.
     rebate). One opening = one decision, so no double counting across probes."""
@@ -288,9 +338,17 @@ def capacity(R: pl.DataFrame, m: str = "matched", q: int = 50) -> pl.DataFrame:
     d = R.filter((pl.col("design") == "opening") & (pl.col("lat_ms") == 128) & (pl.col("stop") != "rejected")
                  & ((pl.col(f"t_first_{m}") < 0) | pl.col(f"M60_fair_{m}").is_not_null()))
     d = d.with_columns(pl.when(pl.col(f"t_first_{m}") >= 0).then(pl.col(f"filled{q}_{m}") * (pl.col(f"M60_fair_{m}") + pl.col("rebate_c")) / 100).otherwise(0.0).alias("usd"))
-    return (d.group_by("family", "date", "spread_b").agg(pl.len().alias("placements"), (pl.col(f"t_first_{m}") >= 0).sum().alias("fills"),
-                                                         pl.col(f"filled{q}_{m}").sum().alias("shares"), pl.col("usd").sum().round(2).alias("usd"))
-            .sort("family", "date", "spread_b"))
+    return d.group_by("family", "date", "spread_b").agg(pl.len().alias("placements"), (pl.col(f"t_first_{m}") >= 0).sum().alias("fills"),
+                                                        pl.col(f"filled{q}_{m}").sum().alias("shares"), pl.col("usd").sum().alias("usd"))
+
+
+def capacity_table(c: pl.DataFrame) -> pl.DataFrame:
+    """Cells (any number of row sets stacked) → the capacity table (USD rounded once, at the end)."""
+    if c is None or not c.height:
+        return pl.DataFrame()
+    keys = [k for k in c.columns if k not in ("placements", "fills", "shares", "usd")]
+    return (c.group_by(keys).agg(pl.col("placements").sum(), pl.col("fills").sum(), pl.col("shares").sum(), pl.col("usd").sum().round(2))
+            .select(*keys, "placements", "fills", "shares", "usd").sort("family", "date", "spread_b"))
 
 
 # ------------------------------------------------------------------------------------------------
@@ -329,10 +387,24 @@ def _auc(y: np.ndarray, p: np.ndarray) -> float:
     return float((r[y == 1].sum() - n1 * (n1 + 1) / 2) / max(n1 * n0, 1))
 
 
+FILL_RAW = ["date", "type", "q_touch", "spread_c", "imb_adv", "minute", "h_dec", "y"]
+
+
 def fill_model(R: pl.DataFrame, dates: list[str], m: str = "matched", T: int = 10, fam: str = "btc_15m") -> tuple[pl.DataFrame, dict]:
+    return fill_model_rows(fill_rows(R, m, T, fam), dates, m, T, fam)
+
+
+def fill_rows(R: pl.DataFrame, m: str = "matched", T: int = 10, fam: str = "btc_15m") -> pl.DataFrame:
+    """The fill model's training rows (passive, eligible BTC 15m grid probes) in their raw columns.
+    Why rows, not sums: the logistic fit needs them; they are ~8 narrow columns, a few % of a day."""
     R = apply_policy(R, "passive")
-    d = _fill_X(R.filter((pl.col("family") == fam) & (pl.col("design") == "grid") & _eligible(m, T))
-                .with_columns(_filled_by(m, T).cast(pl.Float64).alias("y")))
+    return (R.filter((pl.col("family") == fam) & (pl.col("design") == "grid") & _eligible(m, T))
+            .with_columns(_filled_by(m, T).cast(pl.Float64).alias("y")).select(FILL_RAW))
+
+
+def fill_model_rows(rows_in: pl.DataFrame, dates: list[str], m: str = "matched", T: int = 10, fam: str = "btc_15m") -> tuple[pl.DataFrame, dict]:
+    """Walk-forward P(fill ≤ T s): fit on the days before each test day, score that day."""
+    d = _fill_X(rows_in)
     rows, coefs = [], {}
     for i, day in enumerate(dates[1:], start=1):
         tr, te = d.filter(pl.col("date").is_in(dates[:i])), d.filter(pl.col("date") == day)

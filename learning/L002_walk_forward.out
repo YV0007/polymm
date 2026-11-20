@@ -1,0 +1,36 @@
+1. correlation of a fill's 60 s target with the NEXT fill's target in the same market, by time gap
+   gap    0-   1 s: corr = +0.395   (n = 631,547)
+   gap    1-   5 s: corr = +0.083   (n = 180,530)
+   gap    5-  15 s: corr = +0.030   (n = 45,990)
+   gap   15-  30 s: corr = -0.055   (n = 5,337)
+   gap   30-  60 s: corr = -0.140   (n = 2,027)
+   gap   60- 120 s: corr = -0.051   (n = 1,442)
+   gap  120- 300 s: corr = +0.003   (n = 1,037)
+
+2. R² on the 60 s target.  cell = low-capacity model, nb = neighbour model (memorises)
+   random row split            cell +0.0041   nb +0.1566   (80% of test fills have a training fill within 1 s)
+   same split, shuffled target cell -0.0015   nb -0.0010   <- the shuffle kills the nb score, so its +0.16 was not a pattern in BTC: it was the shared future
+   walk-forward by day (mean)  cell -0.0114   nb -0.0114   (0% have a neighbour: no earlier-day fill is within 1 s of today)
+   per day (walk-forward, cell model):
+     2026-11-09  R² = -0.0414   n = 53,434   fills after a ≥5 bp 1 s move: 1.12 %   share of Σy² they carry:  0.6 %
+     2026-11-10  R² = -0.0272   n = 59,416   fills after a ≥5 bp 1 s move: 1.53 %   share of Σy² they carry:  2.7 %
+     2026-11-11  R² = -0.0087   n = 72,381   fills after a ≥5 bp 1 s move: 0.81 %   share of Σy² they carry:  1.1 %
+     2026-11-12  R² = -0.0040   n = 60,830   fills after a ≥5 bp 1 s move: 0.83 %   share of Σy² they carry:  0.5 %
+     2026-11-13  R² = -0.0036   n = 59,779   fills after a ≥5 bp 1 s move: 2.29 %   share of Σy² they carry:  1.3 %
+     2026-11-14  R² = -0.0014   n = 69,031   fills after a ≥5 bp 1 s move: 2.42 %   share of Σy² they carry:  1.7 %
+     2026-11-15  R² = -0.0138   n = 69,338   fills after a ≥5 bp 1 s move: 2.16 %   share of Σy² they carry:  1.0 %
+     2026-11-16  R² = -0.0108   n = 66,424   fills after a ≥5 bp 1 s move: 1.21 %   share of Σy² they carry:  0.9 %
+     2026-11-17  R² = -0.0061   n = 64,825   fills after a ≥5 bp 1 s move: 1.51 %   share of Σy² they carry:  0.9 %
+     2026-11-18  R² = +0.0031   n = 68,861   fills after a ≥5 bp 1 s move: 0.94 %   share of Σy² they carry:  0.7 %
+
+3. split in time inside each market (1170 cuts), scored on the first H s after the cut
+   H =  1 s: 6,483 test fills, 83% with a training fill in the past H s.   R² no embargo = +0.0431   with embargo = -0.0002
+   H =  5 s: 19,437 test fills, 94% with a training fill in the past H s.   R² no embargo = -0.0052   with embargo = -0.0001
+   H = 60 s: 128,092 test fills, 99% with a training fill in the past H s.   R² no embargo = -0.0201   with embargo = -0.0003
+   the leak is strongest at short gaps (see 1.); at 60 s most of it is gone, the embargo is cheap insurance for the tail
+
+4. sd of the 5 s target by time to expiry (the 60 s target does not even exist in the last minute)
+   tte   0- 60 s: sd(tM5) = 16.21 ¢   n = 103,291
+   tte  60-120 s: sd(tM5) = 11.56 ¢   n = 111,542
+   tte 120-300 s: sd(tM5) =  5.11 ¢   n = 245,960
+   tte 300-900 s: sd(tM5) =  4.05 ¢   n = 492,624

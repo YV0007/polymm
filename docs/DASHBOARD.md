@@ -15,7 +15,7 @@ The dashboard is the review surface, not a log. A chat that produces a result wo
 ```
 ops/daily_refresh.sh   pull → quality + vol per new day → fair → markouts → polymm dashboard
 polymm dashboard       src/polymm/dashboard.py → reports/dashboard/dashboard_data.json (one file, all sections)
-scheduled task         polymm-dashboard-refresh, 12:45 Vienna (laptop must be awake): runs the script, uploads the file,
+scheduled task         polymm-dashboard-refresh, 02:00 Vienna (laptop must be awake; moved from 12:45 to 00:00 and then to 02:00 on 2026-11-17 so it never runs during work hours): runs the script, uploads the file,
                        repoints every dataset whose source is dashboard_data.json
 ```
 
@@ -40,7 +40,7 @@ The page lives in the artifact's store, not in this repo: `files/index.html` hol
 The header and the KPI strip stay on top; below them exactly one `<section class="pm-sec">` shows at a time, the others carry `hidden` (a hidden section loads no data and draws nothing until it opens).
 
 - Each pill in `.pm-nav` is `<a class="pm-pill" href="#<section id>">`. A small script after the loaders opens the clicked section, hides the rest, marks the pill with `aria-current="page"` and calls `dash.setLink(id)`, so a copied link (`…/Lp6FVttHUNMFGWziGZ5uBk#fair`) opens that tab. With no hash the first section (Data) opens; a hash naming an element inside a section (a card id) opens its section and scrolls to it.
-- Sub-tabs: sections that share `data-group="<g>"` form one tab. The top pill points at the group's first section; a `<nav class="pm-subnav" data-group="<g>">` holds one pill per section and shows only while that group is open. Today only Nowcast is grouped (S0 `nowcast`, S1 `nowcast-s1`, S2 `nowcast-s2`).
+- Sub-tabs: sections that share `data-group="<g>"` form one tab. The top pill points at the group's first section; a `<nav class="pm-subnav" data-group="<g>">` holds one pill per section and shows only while that group is open. Today only Nowcast is grouped (S0 `nowcast`, S1 `nowcast-s1`, S2 `nowcast-s2`, S3 `nowcast-s3`, S4 `nowcast-s4`, S5 `nowcast-s5`).
 - The script finds everything with `querySelectorAll`, so adding a section needs no script change: the section with `hidden`, its pill, and `data-group` if it belongs under a sub-tab row.
 
 ## Plots
@@ -52,6 +52,6 @@ The committed research PNGs sit in a closed `<details class="pm-details pm-plots
    `<figure class="pm-fig"><a href="/_blob/<id>" target="_blank" rel="noopener"><img src="/_blob/<id>" alt="<title>" loading="lazy"></a><figcaption><b><title>.</b> <one line from the research note: what it shows></figcaption></figure>`
 3. Write the page as in step 4 above (read `files/index.html` first, `str_replace` pinned with `if_version`).
 
-Folder → section: `research/s0` → `nowcast`, `s1` → `nowcast-s1`, `s2` → `nowcast-s2`, `fair_value` → `fair`, `adverse_selection` → `markouts` (the decision curve → `model`), `queue_fill` → `queue`, `rewards` → `rewards`, `simulator` → `sim`, `strategy_diagnosis` → `diagnosis`.
+Folder → section: `research/s0` → `nowcast`, `s1` → `nowcast-s1`, `s2` → `nowcast-s2`, `s3` → `nowcast-s3`, `s4` → `nowcast-s4`, `s5` → `nowcast-s5`, `fair_value` → `fair`, `adverse_selection` → `markouts` (the decision curve → `model`), `queue_fill` → `queue`, `rewards` → `rewards`, `simulator` → `sim`, `strategy_diagnosis` → `diagnosis`.
 
 Style: dark page, silver gradient title, monospace numbers and uppercase labels, pill tabs, one section per research stage. Series colours: mid `#8b8b95`, microprice `#5ab0f0`, book `#3dd6c0`, fair value `#a78bfa`, raw model `#f47c8c`, highlight `#f5c451`.

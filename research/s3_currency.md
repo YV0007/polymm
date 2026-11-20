@@ -58,7 +58,8 @@ All in 1-minute means. That takes out the sub-second timing differences between 
 How to read it:
 - **Over two days, the currency is the whole level story.** The slope is −1 within 5 % for every USDT venue, with R² 0.86–0.95 in levels. The top panel shows the gaps riding the green line.
 - **Over 15 minutes it explains little** (R² 0.13–0.22): β barely moves in 15 minutes, so the gap's short wiggles come from the perp premium and venue noise.
-- **The perp premium is negative and steady (~−5 bp).** The perps trade at a discount to spot, consistent with funding pressure on the weekend. It is the second level in the conversion, and it moves too (−6 … −3.5 bp), so it needs its own slow estimate, not a constant.
+- **The perp premium is negative and steady (~−5 bp).** The perps trade at a discount to spot. It is not funding pressure: OKX funding on 11-16 was a median +0.13 bp per 8 h (−0.4 … +0.6). Under the standard funding formula $F = P + \operatorname{clamp}(I - P, \pm 5\,\text{bp})$ with $I = 1$ bp per 8 h, a −5 bp premium gives funding ≈ 0, and a 5 bp gap is inside the round-trip cost of a spot–perp arbitrage, so nothing pulls it back. It is the second level in the conversion, and it moves too (−6 … −3.5 bp), so it needs its own slow estimate, not a constant.
+- **It is a level, not the perp's lead.** Binance perp − spot, by spot's move over the previous 10 s: −4.54 bp when flat (±1 bp), −4.53 after falls > 5 bp, −4.41 after rises > 5 bp (weekend; Monday −4.88 / −4.70 / −4.46). A lead would make the gap follow the move's sign and vanish when flat; the slope is 0.01–0.04 bp per bp. The conversion's 15-minute median shifts the level only, so the lead in the changes passes through.
 - **Chainlink is a USD price at Coinbase's level** (−0.02 bp). That is consistent with S2's venue mix: the USDT venues' currency effect is removed inside Chainlink's aggregation.
 
 ## 5 · The decision test
@@ -90,7 +91,8 @@ $$\hat s^{\text{USD}}_t = c_t + \tilde\beta_t - \operatorname{median}_{15\,\text
 
 ## 7 · Limits
 
-- **Weekend only.** β drifted 5 bp in two days; weekday flows may move it faster. The perp premium depends on funding, which resets every 8 h on Binance, so a weekday rerun matters.
+- **Weekend first, then one weekday.** The data starts 2026-11-13 21:07 UTC (Friday evening, when the external feeds went live, D-042) and the first run used the parsed days available, Fri evening–Sun. Monday 11-16, rerun on its own (95 windows): β median −9.95 bp (USDT 0.9990), perp premium −4.87 (Binance), −4.84 (OKX), −4.56 (Bybit), spot premium +0.02, Coinbase − Chainlink −0.12 bp; rebuild worst error none 7.6 · slow level 1.75 · **live β 60 s median 0.96** · Coinbase anchor 1.15 bp. The decision holds on a weekday, and the slow-level-only method's tail is worse there.
+- **A 27 bp β spike on Monday** (min −38 bp, a thin-book print): raw β would have passed it into the nowcast as a 27 bp BTC move; the 60 s median removed it. Keep the |β| > 30 bp alarm at the engine, but as a sustained-level check, not a single print.
 - **Two blips in two days** on a thin book; the 60 s median handles them, but a longer sample will show how often they happen.
 - The rebuild test reuses S2's lag and window; errors under ~0.2 bp are at the resolution of our 1 s Chainlink prints.
 

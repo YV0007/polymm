@@ -53,7 +53,9 @@ fit on the kept rows; scores, calibration, ŵ and the shrink check from the pool
 ```
 
 Results stay the same up to floating-point rounding (~1e-12); the walk-forward fair series is
-unchanged. Next knob when the fit rows get big (~1–2 months): cap the training window to the last N days.
+unchanged.
+The queue step has the same shape since D-037: each day is built one token batch at a time, its
+table sums are stored once, and the pooled tables add the sums of all days (peak ~3.7 GB, flat in days). Next knob when the fit rows get big (~1–2 months): cap the training window to the last N days.
 
 **Built 2026-11-11 (D-035), measured at 5 days.** `polymm fair` 30.0 GB (killed) → ~6.9 GB;
 markouts `fair_oos` 15.1 → 5.1 GB; sim `fair_seconds` (via the switch) 14.1 → 5.2 GB. The peak is

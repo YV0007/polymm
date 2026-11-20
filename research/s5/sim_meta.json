@@ -1,0 +1,53 @@
+{
+ "2026-11-14": {
+  "lead_c_train": null,
+  "lead_train_days": [],
+  "cfg": {
+   "rung": 3,
+   "h": 2.0,
+   "hyst": 1.0,
+   "gamma": 0.0,
+   "end_s": 60.0,
+   "jump_c": 1.0,
+   "hold_ms": 3000.0,
+   "cfg": "fe329c118e"
+  },
+  "seed": 8,
+  "kappa_1s_train": 0.03595974127022217,
+  "fold": "test",
+  "nowcast_ticks": {
+   "base": 8606,
+   "nowcast a": 6796,
+   "nowcast b": 6791,
+   "mix b (\u03ba=0.04)": 14717,
+   "mix b (\u03ba=0.25, sensitivity)": 14717
+  }
+ },
+ "2026-11-15": {
+  "lead_c_train": 0.34573210547462746,
+  "lead_train_days": [
+   "2026-11-14"
+  ],
+  "cfg": {
+   "rung": 3,
+   "h": 1.0,
+   "hyst": 1.0,
+   "gamma": 0.0,
+   "end_s": 60.0,
+   "jump_c": 0.5,
+   "hold_ms": 3000.0,
+   "cfg": "3492756114"
+  },
+  "seed": 9,
+  "kappa_1s_train": 0.038230436303044305,
+  "fold": "lockbox",
+  "nowcast_ticks": {
+   "base": 12458,
+   "nowcast a": 8036,
+   "nowcast b": 8036,
+   "mix b (\u03ba=0.04)": 19690,
+   "mix b (\u03ba=0.25, sensitivity)": 19690,
+   "lead b (c=0.35)": 19672
+  }
+ }
+}

@@ -96,7 +96,10 @@ def load_tob(day_dir: Path, yes_assets: list[str]) -> pl.DataFrame:
 def linked_deltas(day_dir: Path, idx: pl.DataFrame) -> pl.DataFrame:
     """(trade receive time, YES token) → receive time of the earliest book decrease it consumed (D-020)."""
     el = (pl.scan_parquet(str(day_dir / "replay" / "derived" / "events_labeled" / "**" / "*.parquet"))
-          .filter(pl.col("label") == "fill").select("ts_recv_ns", "asset_id", "trade_ts_recv_ns").collect())
+          .filter((pl.col("label") == "fill") & pl.col("asset_id").is_in(idx["asset_id"].to_list()))
+          .select("ts_recv_ns", "asset_id", "trade_ts_recv_ns").collect())
+    # Why the asset filter in the scan: the inner join below keeps the same rows; with a token
+    # batch (queue build, D-037) it stops every batch from loading the whole day's fills
     return (el.join(idx.select("asset_id", "yes"), on="asset_id", how="inner")
             .group_by("trade_ts_recv_ns", "yes").agg(pl.col("ts_recv_ns").min().alias("t_delta")))
 

@@ -1,0 +1,18 @@
+2026-11-12: 599640 rows at h = 1 s, in-sample slope beta = 0.128
+fraction of rows where the mid did not move at all in 1 s: 0.641
+mean of the 1 s target (cents): -0.0102   median: +0.0000
+
+forecast scale c on ŷ = c·β·g (c = 0 is the zero forecast, c = 1 the fitted gap forecast):
+    c  MAE cents  RMSE cents
+ 0.00     0.6972      1.5595
+ 0.25     0.7091      1.5470
+ 0.50     0.7212      1.5377
+ 0.75     0.7339      1.5316
+ 1.00     0.7471      1.5288
+ 1.50     0.7758      1.5328
+ 2.00     0.8076      1.5497
+
+jump rows only (52208 rows, |1 s BTC move| ≥ 1 bp): fraction with no mid move 0.401
+c = 0: MAE 1.3301  RMSE 2.4893
+c = 1: MAE 1.2771  RMSE 2.2211
+c = 2: MAE 1.2719  RMSE 2.0900

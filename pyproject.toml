@@ -22,6 +22,7 @@ dependencies = [
 [project.scripts]
 polymm = "polymm.cli:main"
 polymm-feeds = "polymm.feeds.__main__:main"
+polymm-fv = "polymm.fv.__main__:main"
 
 [build-system]
 requires = ["uv_build>=0.10.12,<0.11.0"]

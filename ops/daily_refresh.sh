@@ -65,8 +65,9 @@ $P fair "${DATES[@]}" --no-plots 2>&1 | grep -v "Sortedness\|join_asof" | tail -
 echo "-- markouts"
 $P markouts "${DATES[@]}" --no-plots 2>&1 | tail -2 || echo "ERROR: markouts failed"
 echo "-- queue"
-# Why --reuse: probes.parquet of a finished day never changes, and a day costs ~4 min; only new
-# days are built, the pooled tables are recomputed over all of them (D-026).
+# Why --reuse: probes.parquet of a finished day never changes, and a day costs ~2.5 min; only new
+# days are built, one token batch at a time, and each day's small table sums are stored once; the
+# pooled tables are recomputed from the sums of all days (D-026, D-037: peak ~3.7 GB, flat in days).
 $P queue "${DATES[@]}" --reuse --no-plots 2>&1 | tail -2 || echo "ERROR: queue failed"
 echo "-- rewards"
 # Why --sample 3: only today's reward configs/books are published; 3 REST snapshots 10 min apart
