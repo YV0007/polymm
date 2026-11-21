@@ -7,7 +7,8 @@
 #   3. polymm fair over all days (walk-forward; refreshes the Gamma strikes/outcomes)
 #   4. polymm markouts over all days
 #   5. polymm queue over all days (new days only; --reuse), polymm rewards, polymm sim (--reuse)
-#   6. polymm dashboard  -> reports/dashboard/dashboard_data.json (the dashboard's one data file)
+#   6. polymm dashboard  -> reports/dashboard/dashboard_data.json (the dashboard's one data file),
+#      plus dashboard_log/ (the same build, the change list, the history), committed to git (D-061)
 # Why plots are off: the reports' PNGs live in research/ (tracked); a daily run must not
 # rewrite tracked files. Rerun with plots by hand when a write-up is refreshed.
 # Why a .complete marker: a day is final once yesterday has ended and been pulled; a day run
@@ -90,4 +91,16 @@ else
 fi
 echo "-- dashboard"
 $P dashboard | tail -1 || echo "ERROR: dashboard failed"
+echo "-- dashboard log commit"
+# Why commit here (D-061): the page shows only the current numbers, so the replaced ones must live
+# somewhere; every build goes into git as dashboard_log/ (full data file, change list, history).
+# Why `git commit -- dashboard_log`: a pathspec commit records only that folder, so whatever other
+# chats have staged or changed in the tree is left alone. Not pushed: pushing stays a manual step.
+if [[ -n "$(git status --porcelain -- dashboard_log)" ]]; then
+  THRU=$(.venv/bin/python -I -c "import json; print(json.load(open('dashboard_log/dashboard_data.json'))['kpis'][0]['data_through'])" 2>/dev/null)
+  git add -- dashboard_log && git commit -q -m "dashboard: build $(date -u +%FT%H:%MZ), data through ${THRU:-?}" -- dashboard_log \
+    && echo "committed dashboard_log ($(git rev-parse --short HEAD))" || echo "WARN: dashboard_log commit failed (left uncommitted)"
+else
+  echo "dashboard_log unchanged"
+fi
 echo "== $(date -u +%FT%TZ) done"

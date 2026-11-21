@@ -21,6 +21,12 @@ Sections (each a list of row objects, so every cell can be traced on the page):
     recorder        per UTC day from the `health` table: holes, restarts, parse errors, WS cuts,
                     event-loop freezes, A1 mirror kept share
     history         the headline figures at every past export (for trends)
+    cards           every stage's result card (src/polymm/cards.py): verdict, figures, charts, tables
+    decisions       every D-NNN in docs/DECISIONS.md with its status, newest first
+    changes         what changed at each build, newest first (src/polymm/dashboard_log.py)
+
+Every build is also stored in `dashboard_log/` (tracked in git), so a replaced number stays
+recoverable; see dashboard_log.py.
 """
 from __future__ import annotations
 
@@ -34,6 +40,9 @@ from pathlib import Path
 
 import polars as pl
 import pyarrow.parquet as pq
+
+from polymm import dashboard_log
+from polymm.cards import collect as collect_cards
 
 TABLES = {"book_events": "events", "trades": "events", "tob": "events", "spot_quotes": "spot", "spot_trades": "spot"}
 
@@ -574,7 +583,8 @@ def nowcast_s1_section(s1_root: Path) -> tuple[dict, dict, list[dict]]:
             "s1_cb_lag_ms": g.get("cb", {}).get("theta_median_ms"), "s1_hl_lag_ms": g.get("hl", {}).get("theta_median_ms"),
             "s1_okx_lag_ms": g.get("okx", {}).get("theta_median_ms"), "s1_perp_is_avg": perp_all.get("is_avg")}
     chk = []
-    days = [r["value"] for r in stab if str(r.get("stat", "")).endswith("ranking by median IS midpoint")]
+    # Why skip empty values: a day whose tables were not in the bucket yet (11-20 on 2026-11-21) has no ranking
+    days = [r["value"] for r in stab if str(r.get("stat", "")).endswith("ranking by median IS midpoint") and r.get("value")]
     if days:
         # Why groups, not the exact order: the three perps are co-leaders with near-equal shares, so their
         # order swaps from day to day (perp/OKX on 11-14) without meaning anything; a change of the leading
@@ -885,9 +895,27 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
     rec = recorder_health(data_dirs)
     chk += recorder_checks(rec)
     chk.append({"area": "code", "check": "test suite", "result": t["summary"], "ok": bool(t["passed"]) and not t["failed"]})
-    # history: one snapshot per data date (a rerun on the same data replaces it)
-    hist_path = out.parent / "history.json"
-    hist = json.loads(hist_path.read_text()) if hist_path.exists() else []
+    # Result cards (src/polymm/cards.py): every stage's own card.py, found by discovery; the previous
+    # build is the fallback for a card whose builder fails, and the base of the change log.
+    prev = dashboard_log.previous(repo, fallback=out)
+    cards, c_chk = collect_cards(repo, (prev or {}).get("cards"))
+    chk += c_chk
+    decs = dashboard_log.decisions(repo / "docs" / "DECISIONS.md")
+    cur = [c for c in cards if c["status"] in ("current", "partial")]
+    # Why the newest current card as the headline: the header must say what the latest result is,
+    # not a fixed sentence about one stage that goes stale when the research moves on.
+    head = max(cur, key=lambda c: (c["as_of"], -c["order"]), default={})
+    kpis.update({"cards_current": len(cur), "cards_total": len(cards),
+                 "headline": head.get("verdict"), "headline_title": head.get("title"), "headline_card": head.get("id"),
+                 "headline_as_of": head.get("as_of"), "headline_decision": head.get("decision"),
+                 "last_decision": decs[0]["id"] if decs else None, "last_decision_date": decs[0]["date"] if decs else None,
+                 "checks_failing": sum(1 for c in chk if not c.get("ok")), "checks_total": len(chk)})
+    # history: one snapshot per data date (a rerun on the same data replaces it). Why in dashboard_log/:
+    # it is tracked in git there; reports/ is not (the first run migrates the old file).
+    hist_path = repo / dashboard_log.LOG_DIR / "history.json"
+    old_hist = out.parent / "history.json"
+    src = hist_path if hist_path.exists() else old_hist
+    hist = json.loads(src.read_text()) if src.exists() else []
     snap = {k: kpis[k] for k in ("data_through", "generated_at", "days_recorded", "fills_analyzed", "fair_skill30_15m",
                                  "fair_brier_15m", "m1_fair_15m_c", "edge_keep_half_15m_c", "tests_passed")}
     hist = [h for h in hist if h.get("data_through") != snap["data_through"]] + [snap]
@@ -909,6 +937,8 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
         "gate": [{"family": f, "verdict": v, "tau_star_s": gate.get("tau_star", {}).get(f),
                   "reasons": " | ".join(x for x in gate.get("verdict_why", []) if f in x)} for f, v in gate.get("verdict_family", {}).items()],
         "checks": chk,
+        "cards": cards,
+        "decisions": decs,
         "recorder": rec,
         "history": hist,
         **q_data,
@@ -923,9 +953,12 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
         **s4_data,
         **s5_data,
     }
+    data["changes"] = dashboard_log.record(repo, data, prev)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False, default=str))
     tmp.replace(out)
+    hist_path.parent.mkdir(exist_ok=True)
     hist_path.write_text(json.dumps(hist, indent=1))
+    dashboard_log.store(repo, data)
     return data
