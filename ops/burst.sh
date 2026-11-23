@@ -7,7 +7,8 @@
 #   ops/burst.sh fetch <prefix> [<prefix>...]     bucket → server data/ (e.g. feeds/tables/binance_perp_bbo/dt=2026-11-13)
 #   ops/burst.sh run '<command>'                  run in /root/polymm (foreground, ssh -t)
 #   ops/burst.sh bg '<command>'                   same, detached; `ops/burst.sh log` tails it
-#   ops/burst.sh pull                             server reports/ → laptop reports/ (adds, never deletes)
+#   ops/burst.sh q '<command>'                    run without a terminal (for scripts; prints the output)
+#   ops/burst.sh pull                             server reports/ (no replays) + dashboard_log/ → laptop (adds, never deletes)
 #   ops/burst.sh down                             delete the server (the bill stops here)
 #   ops/burst.sh status                           what is running, for how long, estimated cost
 #   ops/burst.sh job '<command>' [prefix...]      up → fetch → run → pull → down, one shot
@@ -20,7 +21,7 @@
 # if the laptop is asleep or `down` was forgotten. Default 8 h ≈ €3.
 # Why ccx43 (16 dedicated vCPU, 64 GB, 360 GB NVMe, fsn1 = the bucket's region): the daily
 # refresh peaks at 7 GB and a day of perp best-bid/ask is 3 GB in memory; 64 GB holds a week
-# of it. €0.38/h (verified 2026-11-13); a nightly refresh is ~20 min ≈ €0.15.
+# of it. €0.38/h (verified 2026-11-13). The weekly refresh runs here (ops/weekly_refresh.sh, D-063).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ENV=~/.config/polymm/hcloud.env
@@ -103,8 +104,14 @@ EOF
     ;;
   run)   ssh_ -t "cd /root/polymm && $*" ;;
   bg)    ssh_ "cd /root/polymm && nohup bash -lc '$*' > logs/bg.log 2>&1 & echo started; sleep 1; tail -n 2 logs/bg.log" ;;
+  q)     ssh_ "cd /root/polymm && $*" ;;
   log)   ssh_ "tail -n ${1:-30} -f /root/polymm/logs/bg.log" ;;
-  pull)  rsync -az -e "ssh -i ~/.ssh/id_ed25519_hetzner" "root@$(ip):/root/polymm/reports/" "$ROOT/reports/" && echo "reports pulled" ;;
+  pull)
+    # Why no replay/: the rebuilt books are ~1 GB a day and live in the bucket (D-063); the laptop
+    # gets the results it reads (fair.parquet, summaries, caches of a few MB) and the dashboard log.
+    rsync -az --exclude 'replay/' -e "ssh -i ~/.ssh/id_ed25519_hetzner" "root@$(ip):/root/polymm/reports/" "$ROOT/reports/"
+    rsync -az -e "ssh -i ~/.ssh/id_ed25519_hetzner" "root@$(ip):/root/polymm/dashboard_log/" "$ROOT/dashboard_log/"
+    echo "reports + dashboard_log pulled" ;;
   down)
     [[ -n "$(ip)" ]] || { echo "no $NAME running"; exit 0 }
     hcloud server delete "$NAME" >/dev/null && echo "$NAME deleted"

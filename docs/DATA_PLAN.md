@@ -392,10 +392,12 @@ VPS (Hetzner, fsn1)                                   Hetzner Object Storage  po
    → feeds/checks/dt=/checks.{json,md}                  └──────────────────────────────────────────┘
  polymm-feeds-upload.timer  hourly at :06                                 ▲            │
    closed hours of every layer → bucket, size-verified,                   │ upload     │ fetch / scan
-   manifest per partition; feeds/ pruned after 3 days ────────────────────┘            ▼
-                                                        laptop  data_vps/ (nightly rsync of the
-                                                        Polymarket layers, D-030) +
-                                                        `polymm-feeds fetch --prefix feeds/tables/…`
+   manifest per partition; raw/ events/ spot/ feeds/ ──────────────────────┘            ▼
+   pruned after 3 days (D-063)                          laptop  data_vps/: the small parsed layers
+                                                        only; anything else on demand:
+                                                        `polymm-feeds fetch --prefix …`, then
+                                                        `polymm-feeds evict --prefix …` (D-063)
+                                                        burst   weekly refresh (ops/refresh.sh)
 ```
 
 - **Raw first.** The recorder only stamps (`ts_recv_ns`) and stores frames; nothing is interpreted
@@ -420,8 +422,8 @@ VPS (Hetzner, fsn1)                                   Hetzner Object Storage  po
 - **Hourly upload**: a partition is closed 5 min after its hour ends and when no `.tmp` file is in
   it; each file is put, `head_object` size-verified and listed in `.uploaded.json` (size, sha256,
   etag); one bucket LIST per partition means a second machine (the laptop's copy) sends nothing
-  twice. Feeds partitions older than 3 days are deleted on the VPS once fully manifested. Polymarket
-  layers keep the 7-day VPS retention until the nightly pull is replaced by the bucket.
+  twice. Partitions of raw/, events/, spot/ and feeds/ older than 3 days are deleted on the VPS once
+  fully manifested (D-063: the laptop stopped pulling on 2026-11-23; reference/ and backfill/ stay).
 - **Analysis**: `pl.scan_parquet("s3://polymm-data-7k3q/feeds/tables/<table>/dt=2026-11-20/**")`
   or fetch the days to the laptop first; the same paths on both sides. Jobs beyond the laptop
   (8 GB: anything across days, or on the full book) go to a burst server rented by the hour
@@ -445,7 +447,7 @@ and PolyBolt still stream); the laptop (AT) is not blocked (memory note, 2026-11
 **Capacity on the VPS** (2 vCPU Arm, 4 GB; data and logs on a 100 GB volume
 `/mnt/HC_Volume_107394881`, 67 GB free on 2026-11-13):
 - CPU and memory are fine: both recorders together ~0.4 load, < 1 GB.
-- Disk: feeds at 3-day retention ≈ 12 GB, Polymarket layers at 7 days ≈ 25 GB. Once the nightly
-  pull reads from the bucket, the 100 GB volume can be dropped (volumes can't shrink; the root
-  disk's 33 GB free hold 3 days of everything).
+- Disk: everything at 3-day retention ≈ 12 GB feeds + ~11 GB Polymarket layers (D-063). The 100 GB
+  volume can now be dropped (volumes can't shrink; the root disk's 33 GB free hold 3 days of
+  everything); not done yet.
 - The two services share the clock (chrony); a fault in one cannot stop the other.

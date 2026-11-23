@@ -227,6 +227,50 @@ def test_upload_partition_manifest_and_prune(tmp_path, monkeypatch):
     assert U.prune(root, keep_days=1) == 0 and d2.exists()
 
 
+def test_prune_layers_and_push(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    for layer, t in (("raw", "ws_market"), ("events", "book_events"), ("reference", "markets")):
+        d = root / layer / t / "dt=2026-11-10" / "hour=03"
+        d.mkdir(parents=True)
+        (d / "a.parquet").write_bytes(b"abc")
+        U.upload_partition(_FakeS3(), "bkt", root, d)
+    # only the named layers are pruned; reference stays even though it is in the manifest
+    assert U.prune(root, keep_days=1, layers=("raw", "events")) == 2
+    assert not (root / "raw" / "ws_market" / "dt=2026-11-10").exists()
+    assert (root / "reference" / "markets" / "dt=2026-11-10" / "hour=03" / "a.parquet").exists()
+    # push: new and resized files go up, equal-size ones and excluded paths do not
+    s3 = _FakeS3()
+    monkeypatch.setattr(U, "s3_client", lambda env: (s3, "bkt"))
+    rep = tmp_path / "repo"
+    (rep / "reports" / "fair" / "2026-11-10" / "replay").mkdir(parents=True)
+    (rep / "reports" / "fair" / "2026-11-10" / "fair.parquet").write_bytes(b"12")
+    (rep / "reports" / "fair" / "2026-11-10" / "replay" / "r.parquet").write_bytes(b"123")
+    s3.objects["reports/fair/2026-11-10/fair.parquet"] = 2
+    st = U.run_push(rep, "env", ["reports"], exclude=("/replay/",))
+    assert st["files"] == 0 and st["skipped"] == 1
+    st = U.run_push(rep, "env", ["reports"])
+    assert st["files"] == 1 and "reports/fair/2026-11-10/replay/r.parquet" in s3.objects
+    (rep / "reports" / "fair" / "2026-11-10" / "fair.parquet").write_bytes(b"1234")
+    assert U.run_push(rep, "env", ["reports"])["files"] == 1
+    # evict: only what the bucket holds at the same size goes; a lone manifest and empty dirs go with it
+    d = rep / "data" / "raw" / "ws_market" / "dt=2026-11-10" / "hour=03"
+    d.mkdir(parents=True)
+    (d / "f1.zst").write_bytes(b"aaaa")
+    (d / "f2.zst").write_bytes(b"bb")
+    (d / U.MANIFEST).write_text("{}")
+    s3.objects["raw/ws_market/dt=2026-11-10/hour=03/f1.zst"] = 4
+    s3.objects["raw/ws_market/dt=2026-11-10/hour=03/f2.zst"] = 99  # other size: kept
+    st = U.run_evict(rep / "data", "env", ["raw"])
+    assert (st["deleted"], st["kept"]) == (1, 1) and (d / "f2.zst").exists() and not (d / "f1.zst").exists()
+    s3.objects["raw/ws_market/dt=2026-11-10/hour=03/f2.zst"] = 2
+    assert U.run_evict(rep / "data", "env", ["raw"], dry=True)["deleted"] == 1 and (d / "f2.zst").exists()
+    assert U.run_evict(rep / "data", "env", ["raw"])["deleted"] == 1 and not (rep / "data" / "raw" / "ws_market").exists()
+    # include filter: only replay files are considered
+    s3.objects["reports/fair/2026-11-10/fair.parquet"] = 4
+    st = U.run_evict(rep, "env", ["reports"], include=("/replay/",))
+    assert st["deleted"] == 1 and (rep / "reports" / "fair" / "2026-11-10" / "fair.parquet").exists()
+
+
 def test_hour_dirs_finds_day_only_partitions(tmp_path):
     root = tmp_path
     (root / "reference" / "rewards" / "dt=2026-11-10").mkdir(parents=True)

@@ -6,7 +6,10 @@ Why the same path on both sides: `pl.scan_parquet("s3://bucket/feeds/tables/x/dt
 the local scan are the same code with a different root (DATA_PLAN §6).
 Why a manifest per hour (`.uploaded.json`): the upload is resumable and auditable; a file is
 listed only after the bucket confirmed its size, with the local sha256 beside it. Prune
-(feeds layer only) deletes an hour only when every file in it is in the manifest.
+deletes an hour only when every file in it is in the manifest; on the VPS it runs for the
+feeds layer and, since the laptop stopped pulling (D-063), for raw/events/spot too.
+`push` is the other direction for things that are not hour partitions (the refresh's derived
+reports/ on the burst server, D-063): every file under a prefix that the bucket lacks.
 Why boto3 and not rsync/rclone: one client, in the repo, also used by `fetch`; multipart
 and retries come with it.
 """
@@ -233,4 +236,86 @@ def run_fetch(root: Path, env_path: str, prefixes: list[str], dry: bool = False)
                 stats["files"] += 1
                 stats["bytes"] += size
     log.info("fetch done: %s", stats)
+    return stats
+
+
+def run_push(root: Path, env_path: str, prefixes: list[str], exclude: tuple[str, ...] = (), dry: bool = False) -> dict:
+    """Upload every file under root/<prefix> that the bucket lacks or holds at another size.
+
+    Why size and not a manifest: these trees (reports/) are rewritten in place by each refresh, so
+    a per-hour manifest would go stale; one listing per prefix and a size compare is enough, and a
+    rewritten file whose size did not change is the one case missed (the next run's file differs).
+    `exclude`: path fragments to skip (e.g. "/.rsync-partial/").
+    """
+    client, bucket = s3_client(env_path)
+    stats = {"files": 0, "bytes": 0, "skipped": 0}
+    for prefix in prefixes:
+        base = root / prefix
+        if not base.exists():
+            continue
+        remote = {k: s for k, (s, _) in remote_listing(client, bucket, prefix.rstrip("/") + "/").items()}
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or p.name.endswith((".part", ".tmp")):
+                continue
+            key = str(p.relative_to(root))
+            if any(x in "/" + key for x in exclude):
+                continue
+            size = p.stat().st_size
+            if remote.get(key) == size:
+                stats["skipped"] += 1
+                continue
+            if dry:
+                log.info("would push %s (%d B)", key, size)
+            else:
+                client.upload_file(str(p), bucket, key, Config=transfer_config())
+            stats["files"] += 1
+            stats["bytes"] += size
+    log.info("push done: %s", stats)
+    return stats
+
+
+def run_evict(root: Path, env_path: str, prefixes: list[str], include: tuple[str, ...] = (), dry: bool = False) -> dict:
+    """Delete local files under root/<prefix> that the bucket holds at the same size (D-063).
+
+    The laptop's half of "fetch, use, delete": a file goes only when the bucket answers for it, so
+    whatever is missing or different there stays and is counted in `kept`. `include`: only paths
+    containing one of these fragments (e.g. "/replay/"). Upload manifests (.uploaded.json) are not
+    compared (each machine writes its own); one is removed only with the last data file beside it.
+    """
+    client, bucket = s3_client(env_path)
+    stats = {"deleted": 0, "bytes": 0, "kept": 0, "kept_bytes": 0}
+    kept: list[str] = []
+    for prefix in prefixes:
+        base = root / prefix
+        if not base.exists():
+            continue
+        remote = {k: s for k, (s, _) in remote_listing(client, bucket, prefix.rstrip("/") + "/").items()}
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or p.name == MANIFEST:
+                continue
+            key = str(p.relative_to(root))
+            if include and not any(x in "/" + key for x in include):
+                continue
+            size = p.stat().st_size
+            if remote.get(key) != size:
+                stats["kept"] += 1
+                stats["kept_bytes"] += size
+                kept.append(key)
+                continue
+            if not dry:
+                p.unlink()
+            stats["deleted"] += 1
+            stats["bytes"] += size
+        if not dry:
+            # bottom-up: drop a manifest left alone in its folder, then empty folders
+            for d in sorted((x for x in base.rglob("*") if x.is_dir()), key=lambda x: len(x.parts), reverse=True):
+                left = list(d.iterdir())
+                if len(left) == 1 and left[0].name == MANIFEST:
+                    left[0].unlink()
+                    left = []
+                if not left:
+                    d.rmdir()
+    for k in kept[:20]:
+        log.warning("kept (not in the bucket at this size): %s", k)
+    log.info("evict %s: %s", "dry run" if dry else "done", stats)
     return stats

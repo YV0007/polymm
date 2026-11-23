@@ -67,12 +67,23 @@ def main(argv: list[str] | None = None) -> None:
     u = sub.add_parser("upload")
     u.add_argument("--root", default=None, help="data root; default the config's data dir")
     u.add_argument("--layers", default=None, help="comma list; default raw,events,spot,reference,backfill,feeds")
-    u.add_argument("--prune-days", type=int, default=None, help="delete uploaded feeds partitions older than N days")
+    u.add_argument("--prune-days", type=int, default=None, help="delete uploaded partitions older than N days (of --prune-layers)")
+    u.add_argument("--prune-layers", default="feeds", help="comma list of layers --prune-days applies to; default feeds")
     u.add_argument("--dry", action="store_true")
     f = sub.add_parser("fetch")
     f.add_argument("--prefix", action="append", required=True)
     f.add_argument("--root", default=None)
     f.add_argument("--dry", action="store_true")
+    pu = sub.add_parser("push", help="upload every file under root/<prefix> the bucket lacks (by size)")
+    pu.add_argument("--prefix", action="append", required=True)
+    pu.add_argument("--root", default=None)
+    pu.add_argument("--exclude", action="append", default=[], help="skip paths containing this fragment")
+    pu.add_argument("--dry", action="store_true")
+    ev = sub.add_parser("evict", help="delete local files the bucket holds at the same size")
+    ev.add_argument("--prefix", action="append", required=True)
+    ev.add_argument("--root", default=None)
+    ev.add_argument("--include", action="append", default=[], help="only paths containing this fragment")
+    ev.add_argument("--dry", action="store_true")
     c = sub.add_parser("calendar")
     c.add_argument("--from", dest="start", default=None)
     c.add_argument("--to", dest="end", default=None)
@@ -143,11 +154,19 @@ def main(argv: list[str] | None = None) -> None:
 
         root = Path(a.root) if a.root else data
         layers = tuple(a.layers.split(",")) if a.layers else DEFAULT_LAYERS
-        print(run_upload(root, a.s3_env, layers, a.prune_days, dry=a.dry))
+        print(run_upload(root, a.s3_env, layers, a.prune_days, tuple(a.prune_layers.split(",")), dry=a.dry))
     elif a.cmd == "fetch":
         from .upload import run_fetch
 
         print(run_fetch(Path(a.root) if a.root else data, a.s3_env, a.prefix, a.dry))
+    elif a.cmd == "push":
+        from .upload import run_push
+
+        print(run_push(Path(a.root) if a.root else data, a.s3_env, a.prefix, tuple(a.exclude), a.dry))
+    elif a.cmd == "evict":
+        from .upload import run_evict
+
+        print(run_evict(Path(a.root) if a.root else data, a.s3_env, a.prefix, tuple(a.include), a.dry))
     elif a.cmd == "calendar":
         from .calendar import load_calendar
 

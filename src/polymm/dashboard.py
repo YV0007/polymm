@@ -796,6 +796,9 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
           q_root: Path = Path("reports/queue"), rw_root: Path = Path("reports/rewards"), sim_root: Path = Path("reports/sim"), diag_root: Path = Path("reports/sim_diag")) -> dict:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    if not commit and (repo / "DEPLOYED_COMMIT").exists():
+        # Why: the burst server gets `git archive HEAD` (no .git) plus this file (D-043, D-063)
+        commit = (repo / "DEPLOYED_COMMIT").read_text().strip()[:7]
     fair_params = json.loads((fair_root / "fair_params.json").read_text()) if (fair_root / "fair_params.json").exists() else {}
     gate = json.loads((mk_root / "gate.json").read_text()) if (mk_root / "gate.json").exists() else {}
     coll = collection(data_dirs)

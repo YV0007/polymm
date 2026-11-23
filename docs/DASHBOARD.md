@@ -20,14 +20,16 @@ The dashboard is the review surface: it shows **what is true now**. A rerun repl
 ## How it is built
 
 ```
-ops/daily_refresh.sh   pull → quality + vol per new day → fair → markouts → queue → rewards → sim → polymm dashboard
-                       → commit dashboard_log/ (only that folder; never pushed)
+ops/weekly_refresh.sh  (laptop) burst server up → ops/refresh.sh there → wait → pull results → commit dashboard_log/
+                       (only that folder; never pushed) → server down (D-063)
+ops/refresh.sh         (burst server) fetch data + last reports/ from the bucket → quality + vol per new day → fair
+                       → markouts → queue → rewards → sim → polymm dashboard → push reports/ back to the bucket
 polymm dashboard       src/polymm/dashboard.py → reports/dashboard/dashboard_data.json (one file, all sections)
                        + every polymm.<pkg>.card found (src/polymm/cards.py) → key "cards"
                        + docs/DECISIONS.md → key "decisions"; what changed since the last build → key "changes"
                        + the same build into dashboard_log/ (src/polymm/dashboard_log.py)
-scheduled task         polymm-dashboard-refresh, 02:00 Vienna (laptop must be awake): runs the script, uploads the file,
-                       repoints every dataset whose source is dashboard_data.json
+scheduled task         polymm-dashboard-refresh, Sundays 10:00 Vienna (or "Run now" for an on-demand refresh): runs
+                       ops/weekly_refresh.sh, uploads the file, repoints every dataset whose source is dashboard_data.json
 ```
 
 The page lives in the artifact's store, not in this repo: `files/index.html` holds the HTML and scripts, one `datasets/<key>` document per section says it reads key `<key>` of the uploaded file, and a `dash.loader('<key>', …)` line in the page picks that key out. Rows reach the page flattened to two levels, so the `cards` loader sends each card's kpis/charts/tables as one JSON string (`body`) and the renderer parses it back; the `changes` loader does the same with `items`.
@@ -38,7 +40,7 @@ A stage adds itself to the dashboard with **one file in its own package** and no
 
 1. Write `src/polymm/<pkg>/card.py` with `build(repo: Path) -> list[dict]`. Read only that stage's own report files (`reports/<pkg>/…` or `research/<pkg>/…`); never recompute research there. Use the helpers in `src/polymm/cards.py` (`kpi`, `chart`, `table`, `read_csv`, `file_date`); the schema is in its docstring. Fill the verdict sentence from the data (f-strings), so a rerun can't leave stale words. One card per result; a stage whose runs pile up (the fair-value harness) builds one card per run plus a ladder card.
 2. Run `.venv/bin/polymm dashboard`. The new card shows in `dashboard_log/CHANGELOG.md` as "New result · …"; a malformed one fails the check "card <id> is valid".
-3. Upload and repoint as below (or wait for the morning task). The card appears on Latest and under its tab with no page change.
+3. Upload and repoint as below (or wait for the Sunday refresh). The card appears on Latest and under its tab with no page change.
 4. When a result is parked or superseded, change the card's `status`; it stays visible, marked, and drops out of the header.
 
 ## Upload and repoint (after any `polymm dashboard`)
@@ -52,7 +54,7 @@ Every build is in git under `dashboard_log/`: `dashboard_data.json` (the exact f
 - What changed and when: `dashboard_log/CHANGELOG.md`, or the Latest tab.
 - List every recorded build: `ops/dashboard_at.sh`.
 - Get one back: `ops/dashboard_at.sh <rev>` writes `reports/dashboard/at_<rev>.json` and prints its cards and changes.
-- **Look at an old build on the page:** upload that file as an asset and repoint the datasets to it (as above); the next morning refresh puts the current build back.
+- **Look at an old build on the page:** upload that file as an asset and repoint the datasets to it (as above); the next refresh puts the current build back.
 
 ## Hand-built sections (older)
 
@@ -62,7 +64,7 @@ The sections built before D-061 are hand-written in the page. Prefer a card for 
 
 1. **Data.** In `build()` in `src/polymm/dashboard.py`, add a key to the `data` dict: a list of flat row objects (numbers rounded, no NaN). Read from the stage's report outputs under `reports/`, never recompute research there. Add a headline field to `kpis`, and to the `history` snapshot, if it should show at the top or be tracked over time. Run `.venv/bin/polymm dashboard`.
 2. **Upload.** Artifact tool: `publish` with the dashboard url, `file_path` = `reports/dashboard/dashboard_data.json`, `asset: true`. Then repoint all `dashboard_data.json` datasets to the new `/_blob/<id>`, as step 3 of the scheduled task does.
-3. **Dataset.** ArtifactData `set` on `datasets/<key>`: `title`, one-sentence `description`, `source: {kind: "file", url: <the new /_blob url>, name: "dashboard_data.json", format: "json"}`, `updated: {at, by: "Claude"}`, `schedule`, `staleAfterHours: 48`, `edit: {via: "claude", at}`. The daily task picks it up automatically from then on.
+3. **Dataset.** ArtifactData `set` on `datasets/<key>`: `title`, one-sentence `description`, `source: {kind: "file", url: <the new /_blob url>, name: "dashboard_data.json", format: "json"}`, `updated: {at, by: "Claude"}`, `schedule`, `staleAfterHours: 48`, `edit: {via: "claude", at}`. The weekly task picks it up automatically from then on.
 4. **Page.** Read `files/index.html` first (ArtifactData `get`): someone may have changed it since. Before writing, read the type's guides with Artifact `read`, paths `artifact-type/reference/one-writer.md` and `artifact-type/reference/design-defaults.md`. Then:
    - add `dash.loader('<key>', {description: …, fn: ({answer}) => answer.<key>})` next to the others;
    - add a `<section class="pm-sec" id="…" hidden>` (eyebrow, `h2`, cards) and its drawing in the same style, plus its tab: a `<a class="pm-pill" href="#…">` in `.pm-nav` (see "Tabs" below);

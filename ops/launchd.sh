@@ -4,7 +4,7 @@
 #   ops/launchd.sh stop      SIGTERM -> clean flush, then unload (no auto-restart)
 #   ops/launchd.sh start     load again
 #   ops/launchd.sh status
-# Second argument picks the agent: com.polymm.recorder (default) | com.polymm.nightly-pull
+# Second argument picks the agent (default com.polymm.recorder, the laptop recorder, off since D-030)
 set -e
 LABEL=${2:-com.polymm.recorder}
 SRC="$(cd "$(dirname "$0")" && pwd)/$LABEL.plist"

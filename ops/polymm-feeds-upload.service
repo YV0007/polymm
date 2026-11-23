@@ -1,5 +1,8 @@
-# Hourly upload of every closed hour (all layers) to the bucket, then prune uploaded feeds
-# partitions older than 3 days (D-042). Started by polymm-feeds-upload.timer.
+# Hourly upload of every closed hour (all layers) to the bucket, then prune uploaded partitions
+# older than 3 days (D-042) in raw, events, spot and feeds. Started by polymm-feeds-upload.timer.
+# Why raw/events/spot too (D-063): the laptop no longer pulls, so the bucket is the only other
+# copy; an hour is deleted here only when every file is in its manifest (bucket-confirmed size).
+# reference/ and backfill/ are small and stay.
 [Unit]
 Description=polymm upload closed hours to object storage
 
@@ -9,7 +12,7 @@ User=polymm
 WorkingDirectory=/home/polymm/polymm
 # Why flock: the first run (history) can take longer than an hour; two uploads at once
 # would race on the manifests.
-ExecStart=/usr/bin/flock -n /home/polymm/.polymm-upload.lock /home/polymm/.local/bin/uv run --frozen --project /home/polymm/polymm polymm-feeds -c /home/polymm/polymm/config.yaml upload --prune-days 3
+ExecStart=/usr/bin/flock -n /home/polymm/.polymm-upload.lock /home/polymm/.local/bin/uv run --frozen --project /home/polymm/polymm polymm-feeds -c /home/polymm/polymm/config.yaml upload --prune-days 3 --prune-layers raw,events,spot,feeds
 Nice=10
 IOSchedulingClass=idle
 Environment=PYTHONUNBUFFERED=1
