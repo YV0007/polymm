@@ -4,6 +4,7 @@
 # `git archive HEAD`, data from the bucket, results are pulled back into reports/.
 #
 #   ops/burst.sh up [--type ccx43] [--ttl 8]      create + bootstrap (uv, code, s3.env); ~2 min
+#   ops/burst.sh push                             working-tree code (src/ tests/ ops/ pyproject uv.lock config.yaml) → server; for a research run on uncommitted code
 #   ops/burst.sh fetch <prefix> [<prefix>...]     bucket → server data/ (e.g. feeds/tables/binance_perp_bbo/dt=2026-11-13)
 #   ops/burst.sh run '<command>'                  run in /root/polymm (foreground, ssh -t)
 #   ops/burst.sh bg '<command>'                   same, detached; `ops/burst.sh log` tails it
@@ -97,6 +98,16 @@ EOF
     ssh_ 'chmod 600 /root/.config/polymm/s3.env; cd /root/polymm && mkdir -p logs reports && ~/.local/bin/uv sync --frozen -q && echo "uv ok: $(.venv/bin/python -V)"'
     echo "$NAME ready at $(ip): $(ssh_ 'echo "$(nproc) vCPU, $(free -g | awk "NR==2{print \$2}") GB"'), deletes itself in ${TTL}h; ops/burst.sh down when finished"
     ;;
+  push)
+    # Why: `up` ships the committed tree (the deploy.sh rule, D-042), but a research run usually tests code that is
+    # not committed yet (Yehor commits after review). Code only, no data, no reports; DEPLOYED_COMMIT says it is dirty.
+    for d in src tests ops; do
+      rsync -az --delete --exclude '__pycache__' -e "ssh -i ~/.ssh/id_ed25519_hetzner -o StrictHostKeyChecking=accept-new" "$ROOT/$d/" "root@$(ip):/root/polymm/$d/"
+    done
+    rsync -az -e "ssh -i ~/.ssh/id_ed25519_hetzner" "$ROOT/pyproject.toml" "$ROOT/uv.lock" "$ROOT/config.yaml" "root@$(ip):/root/polymm/"
+    echo "$(git -C "$ROOT" rev-parse HEAD)+working-tree $(date -u +%FT%TZ)" | ssh_ 'cat > /root/polymm/DEPLOYED_COMMIT'
+    ssh_ 'cd /root/polymm && ~/.local/bin/uv sync --frozen -q && echo "pushed working tree; $(cat DEPLOYED_COMMIT)"'
+    ;;
   fetch)
     [[ $# -gt 0 ]] || { echo "usage: ops/burst.sh fetch <prefix>..."; exit 1 }
     args=(); for p in "$@"; do args+=(--prefix "$p"); done
@@ -110,8 +121,14 @@ EOF
     # Why no replay/: the rebuilt books are ~1 GB a day and live in the bucket (D-063); the laptop
     # gets the results it reads (fair.parquet, summaries, caches of a few MB) and the dashboard log.
     rsync -az --exclude 'replay/' -e "ssh -i ~/.ssh/id_ed25519_hetzner" "root@$(ip):/root/polymm/reports/" "$ROOT/reports/"
-    rsync -az -e "ssh -i ~/.ssh/id_ed25519_hetzner" "root@$(ip):/root/polymm/dashboard_log/" "$ROOT/dashboard_log/"
-    echo "reports + dashboard_log pulled" ;;
+    # Why only after a server-side dashboard build: `up` ships the committed dashboard_log, so pulling it back when the
+    # server did not rebuild it overwrites the laptop's uncommitted builds with the HEAD copy (happened 2026-11-25).
+    if ssh_ 'test -n "$(find /root/polymm/dashboard_log -newer /root/polymm/DEPLOYED_COMMIT -type f 2>/dev/null)"'; then
+      rsync -az -e "ssh -i ~/.ssh/id_ed25519_hetzner" "root@$(ip):/root/polymm/dashboard_log/" "$ROOT/dashboard_log/"
+      echo "reports + dashboard_log pulled"
+    else
+      echo "reports pulled (dashboard_log unchanged on the server, left alone)"
+    fi ;;
   down)
     [[ -n "$(ip)" ]] || { echo "no $NAME running"; exit 0 }
     hcloud server delete "$NAME" >/dev/null && echo "$NAME deleted"

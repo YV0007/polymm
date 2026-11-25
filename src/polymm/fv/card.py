@@ -11,10 +11,15 @@ import json
 from pathlib import Path
 
 from polymm.cards import chart, file_date, kpi, read_csv, table
+from polymm.fv import config as C
 
 TAB, ORDER = "Fair-value forecast", 10
 QUOTE_H = (0.25, 1.0)
-NOTES = {"gap": "research/fv_gap.md", "gap_split": "research/fv_gap_split.md"}
+NOTES = {"gap": "research/fv_gap.md", "gap_split": "research/fv_gap_split.md", "bands": "research/fv_bands_reading.md",
+         "bands_bend": "research/fv_bend_reading.md", "perp_bands_bend": "research/fv_perp_reading.md", "spot_bands_bend_1114": "research/fv_perp_reading.md"}
+# Why the source decides the status (D-066): the perp is the harness's BTC series from 2026-11-25; a run on the spot is
+# kept on the ladder as the record it was, marked superseded, and never named as the best rung.
+CURRENT_SOURCE = "perp"
 
 
 def _runs(root: Path) -> list[Path]:
@@ -35,7 +40,10 @@ def _run(p: Path) -> dict:
     folds = read_csv(p / "folds.csv")
     curves = read_csv(p / "curves.csv")
     days = run.get("days", [])
-    return {"name": p.name, "path": p, "run": run, "feats": run.get("feats", []), "days": days, "d14": d14, "dk": dk, "dt": dt,
+    # runs before D-066 have no btc_source key and were built from the spot
+    source = run.get("btc_source") or run.get("config", {}).get("BTC_SOURCE", "spot")
+    return {"name": p.name, "path": p, "run": run, "feats": run.get("feats", []), "days": days, "d14": d14, "dk": dk, "dt": dt, "source": source,
+            "current": source == CURRENT_SOURCE,
             "folds": folds, "curves": curves, "as_of": file_date(p / "summary.csv", p / "d14_model.csv"),
             "period": f"{len(days)} days, {days[0]} → {days[-1][5:]}, {len(folds)} walk-forward folds" if days else ""}
 
@@ -45,8 +53,8 @@ def _gain(R: dict, bench: str, h: float, block: str = "all") -> dict:
 
 
 def _beta_curve(R: dict, feat: str) -> list[list[float]]:
-    """Mean and fold sd of β(h) for the frozen weighting (W3), the same numbers as the note's §2."""
-    rows = [r for r in R["curves"] if r["weighting"] == "W3_horizon_huber" and r["feat"] == feat]
+    """Mean and fold sd of β(h) for the scored weighting (C.SCORED_WEIGHTING), the same numbers as the note's §2."""
+    rows = [r for r in R["curves"] if r["weighting"] == C.SCORED_WEIGHTING and r["feat"] == feat]
     out = []
     for h in sorted({r["h"] for r in rows}):
         b = [r["beta"] for r in rows if r["h"] == h and r["beta"] is not None]
@@ -78,7 +86,7 @@ def run_card(R: dict) -> dict:
         m = sum(xs) / len(xs)
         return m, ((sum((x - m) ** 2 for x in xs) / (len(xs) - 1)) ** 0.5 if len(xs) > 1 else None)
     beats_k = (k1.get("mean") or 0) > 0 and (k1.get("wins") or 0) >= (k1.get("sign_threshold") or 99)
-    verdict = (f"Features [{feats}] beat the no-move forecast at 1 s by {z1.get('mean', 0):+.3f} ¢ RMS "
+    verdict = (f"BTC from the Binance {R['source']}{'' if R['current'] else ' (superseded by the perp runs, D-066)'}: features [{feats}] beat the no-move forecast at 1 s by {z1.get('mean', 0):+.3f} ¢ RMS "
                f"({z1.get('wins')}/{z1.get('n')} folds, t = {z1.get('t', 0):.1f}) and "
                f"{'beat' if beats_k else 'lose to'} the Kalman benchmark by {abs(k1.get('mean') or 0):.3f} ¢ "
                f"({k1.get('wins')}/{k1.get('n')} folds won).")
@@ -91,18 +99,18 @@ def run_card(R: dict) -> dict:
         tm, _ = msd(t50[f])
         kp.append(kpi(f"plateau β({f})", pm, "", "f3", se=psd, note=f"± fold sd; half-time {tm or 0:.2f} s"))
     charts = [chart("Error improvement over the no-move forecast, by horizon", "line",
-                    [_vs_zero_series(R["d14"], "linear core (W3)"), _vs_zero_series(R["dk"], "Kalman benchmark"), _vs_zero_series(R["dt"], "theo (π = 1)")],
+                    [_vs_zero_series(R["d14"], f"linear core ({C.SCORED_WEIGHTING[:2]})"), _vs_zero_series(R["dk"], "Kalman benchmark"), _vs_zero_series(R["dt"], "theo (π = 1)")],
                     "horizon h (s)", "RMS gain vs no-move (¢)", x_log=True,
                     note="Paired by test day, band = ±2 SE. Above zero = better than assuming the mid does not move."),
               chart("Fitted response curve β(h)", "line", [{"name": f, "points": _beta_curve(R, f)} for f in R["feats"]],
                     "horizon h (s)", "β (share of the feature that shows up in the mid)", x_log=True,
-                    note="Mean over walk-forward folds, band = fold sd, frozen weighting W3.")]
+                    note=f"Mean over walk-forward folds, band = fold sd, scored weighting {C.SCORED_WEIGHTING[:2]} (D-062).")]
     acc = [r for r in R["d14"] if r.get("block") in ("all", "jump") and r.get("h") in QUOTE_H]
     tables = [table("Acceptance test (D14) at the quote horizons", [("bench", "vs"), ("block", "rows"), ("h", "h (s)", "f2"), ("wins", "folds won", "int"),
                                                                     ("n", "folds", "int"), ("mean", "gain ¢", "signed3"), ("t", "t", "f1"), ("tier", "tier", "text")], acc,
                     note="Positive gain = the linear core has the smaller RMS cent error. Tiers: clearly t ≥ 3.6, marginal t ≥ 2.0.")]
-    return {"id": f"fv-run-{R['name'].replace('_', '-')}", "tab": TAB, "order": ORDER + 1, "title": f"Harness run · {R['name']} · features [{feats}]",
-            "status": "current", "decision": "D-060", "as_of": R["as_of"], "period": R["period"], "verdict": verdict,
+    return {"id": f"fv-run-{R['name'].replace('_', '-')}", "tab": TAB, "order": ORDER + 1, "title": f"Harness run · {R['name']} · features [{feats}] · BTC {R['source']}",
+            "status": "current" if R["current"] else "superseded", "decision": "D-066" if R["current"] else "D-060", "as_of": R["as_of"], "period": R["period"], "verdict": verdict,
             "source": NOTES.get(R["name"], f"reports/fv/{R['name']}/"), "kpis": kp, "charts": charts, "tables": tables}
 
 
@@ -110,25 +118,29 @@ def ladder_card(runs: list[dict]) -> dict:
     rows = []
     for R in runs:
         z25, z1, k25, k1 = _gain(R, "zero", 0.25), _gain(R, "zero", 1.0), _gain(R, "kalman", 0.25), _gain(R, "kalman", 1.0)
-        rows.append({"run": R["name"], "feats": ", ".join(R["feats"]), "as_of": R["as_of"], "folds": len(R["folds"]),
+        rows.append({"run": R["name"], "feats": ", ".join(R["feats"]), "source": R["source"] + ("" if R["current"] else " (superseded)"), "as_of": R["as_of"],
+                     "days": f"{R['days'][0][5:]} → {R['days'][-1][5:]}" if R["days"] else "", "folds": len(R["folds"]),
                      "z25": z25.get("mean"), "z1": z1.get("mean"), "z1_t": z1.get("t"), "k25": k25.get("mean"), "k1": k1.get("mean"),
                      "k1_wins": f"{k1.get('wins')}/{k1.get('n')}"})
-    best = max(rows, key=lambda r: r["k1"] if r["k1"] is not None else -9)
-    kal = _pick(runs[-1]["dk"], bench="zero", block="all", h=1.0)
-    verdict = (f"{len(rows)} judged run{'s' if len(rows) != 1 else ''}; the best against the Kalman benchmark at 1 s is "
-               f"'{best['run']}' at {best['k1']:+.3f} ¢ — {'ahead of' if best['k1'] > 0 else 'still behind'} it. "
-               f"The Kalman itself beats no-move by {kal.get('mean', 0):+.3f} ¢ at 1 s.")
+    # Why only current runs compete for "best": gains on different BTC series and different days are not one ladder (D-066)
+    cur = [R for R in runs if R["current"]] or runs
+    cur_rows = [r for r, R in zip(rows, runs) if R in cur]
+    best = max(cur_rows, key=lambda r: r["k1"] if r["k1"] is not None else -9)
+    kal = _pick(cur[-1]["dk"], bench="zero", block="all", h=1.0)
+    verdict = (f"{len(rows)} judged run{'s' if len(rows) != 1 else ''} ({len(cur_rows)} on the Binance {CURRENT_SOURCE}, the BTC source since D-066); "
+               f"the best against the Kalman benchmark at 1 s is '{best['run']}' at {best['k1']:+.3f} ¢ — {'ahead of' if best['k1'] > 0 else 'still behind'} it. "
+               f"The Kalman itself beats no-move by {kal.get('mean', 0):+.3f} ¢ at 1 s on those days.")
     return {"id": "fv-ladder", "tab": TAB, "order": ORDER, "title": "Feature ladder: every harness run against the benchmarks",
-            "status": "current", "decision": "D-060", "as_of": max(r["as_of"] for r in rows), "period": runs[-1]["period"],
+            "status": "current", "decision": "D-066", "as_of": max(r["as_of"] for r in rows), "period": cur[-1]["period"],
             "verdict": verdict, "source": "research/fv_architecture.md",
             "kpis": [kpi("runs judged", len(rows), fmt="int"),
                      kpi("best vs Kalman, 1 s", best["k1"], "¢", "signed3", tone="good" if best["k1"] > 0 else "bad", note=best["run"]),
                      kpi("Kalman vs no-move, 1 s", kal.get("mean"), "¢", "signed3", se=kal.get("se"), note="the benchmark to beat")],
             "tables": [table("Ladder (RMS cent gain; positive = the run is better)",
-                             [("run", "run", "text"), ("feats", "features", "text"), ("as_of", "run on", "text"), ("folds", "folds", "int"),
+                             [("run", "run", "text"), ("feats", "features", "text"), ("source", "BTC source", "text"), ("days", "days", "text"), ("as_of", "run on", "text"), ("folds", "folds", "int"),
                               ("z25", "vs no-move 0.25 s", "signed3"), ("z1", "vs no-move 1 s", "signed3"), ("z1_t", "t", "f1"),
                               ("k25", "vs Kalman 0.25 s", "signed3"), ("k1", "vs Kalman 1 s", "signed3"), ("k1_wins", "folds won vs Kalman", "text")], rows)],
-            "next": "Ladder row 1: the gap with a fitted pass-through (the two-column split); the Kalman stays the benchmark to beat (D-060)."}
+            "next": f"Latest rung '{cur_rows[-1]['run']}'; the Kalman stays the benchmark to beat (D-060). Reading of the latest run: {NOTES.get(cur_rows[-1]['run'], 'reports/fv/' + cur_rows[-1]['run'] + '/')}."}
 
 
 def build(repo: Path) -> list[dict]:

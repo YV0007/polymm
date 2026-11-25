@@ -1,7 +1,13 @@
 """A1–A4, B5: the per-day event table of the fair-value harness, as numpy arrays on the 100 ms receive clock.
 
-    events/tob (BTC 15m Up tokens)  spot/spot_quotes (Binance bookTicker)  reports/fair/reference (strike K)
+    events/tob (BTC 15m Up tokens)  BTC reference quote (C.BTC_SOURCE: perp or spot)  reports/fair/reference (strike K)
         ──► one row per 100 ms of the UTC day: what we knew at t, the gap feature, the eight targets, the masks
+
+The BTC reference series `lnB` (D-066): `perp` reads the Binance USDT-M futures bookTicker from
+feeds/tables/binance_perp_bbo (`venue_bins`), `spot` the Binance spot bookTicker from spot/spot_quotes (`spot_bins`);
+`btc_bins` picks one from `C.BTC_SOURCE`. Both give the same frame (t, ts, px, conn), so everything downstream (the
+slope, the age bands, the Kalman benchmark, the `spot_ok` mask, which keeps its name for the readers of the table and
+means "the BTC reference quote at t is valid") is source-agnostic.
 
 Why a regular clock and not one row per book event (A4, decided 2026-11-20): the forecast is asked at
 every instant a quote rests, so time is the right measure, and a burst of 50 deltas in one second is one
@@ -89,17 +95,57 @@ def pm_bins(root: Path, tokens: pl.DataFrame, t0: int, t1: int) -> pl.DataFrame:
             .sort("ts").group_by("t").agg(pl.all().last()).sort("t").collect(engine="streaming"))
 
 
+BTC_BINS_SCHEMA = {"t": pl.Int64, "ts": pl.Int64, "px": pl.Float64, "conn": pl.Int32}
+
+
 def spot_bins(root: Path, t0: int, t1: int) -> pl.DataFrame:
     """Last Binance spot mid per 100 ms bin inside [t0, t1) ns."""
     files = _files(root / "spot" / "spot_quotes", _dates_between(t0 // NS, t1 // NS))
     if not files:
-        return pl.DataFrame(schema={"t": pl.Int64, "ts": pl.Int64, "px": pl.Float64, "conn": pl.Int32})
+        return pl.DataFrame(schema=BTC_BINS_SCHEMA)
     return (pl.scan_parquet(files)
             .filter((pl.col("symbol") != "") & pl.col("bid").is_not_null() & pl.col("ask").is_not_null() & (pl.col("ts_recv_ns") >= t0) & (pl.col("ts_recv_ns") < t1))
             .select(_bin_of(pl.col("ts_recv_ns")).alias("t"), pl.col("ts_recv_ns").alias("ts"), ((pl.col("bid") + pl.col("ask")) / 2).alias("px"),
                     pl.col("conn_id").alias("conn"))
             .filter(pl.col("t") < t1)  # an update in the last 100 ms of the range belongs to the next grid point
             .sort("ts").group_by("t").agg(pl.all().last()).sort("t").collect(engine="streaming"))
+
+
+def venue_bins(root: Path, t0: int, t1: int, table: str = "binance_perp_bbo") -> pl.DataFrame:
+    """Last mid per 100 ms bin inside [t0, t1) ns from a feeds table (`feeds/tables/<table>/dt=*/hour=*/*.parquet`,
+    schema of feeds/parsers.py: ts_recv ns, conn_id, bid, ask, …). Same frame and same bin rule as `spot_bins`.
+
+    Why file by file: the perp bookTicker is ~90 M rows a day (40× the spot), so one global sort of the day would not
+    fit the laptop; each hour file is reduced to its ≤ 36 000 bins first, and the few bins that straddle two files
+    (the recorder rotates files a few seconds after the hour) are reduced again at the end.
+    Why the day after is scanned too: the last seconds of a UTC day sit in the next day's hour=00 file for the same
+    reason; the ts_recv filter takes only what belongs to [t0, t1), and a missing partition is simply no files.
+    Why `sort_by("ts").last()` inside the group and not a global sort: ts_recv is our receive clock, so within a file
+    it is already monotone; the per-group sort is cheap insurance for a reconnect that interleaves two connections."""
+    files = _files(root / "feeds" / "tables" / table, _dates_between(t0 // NS, t1 // NS + 3600))
+    if not files:
+        return pl.DataFrame(schema=BTC_BINS_SCHEMA)
+    parts = []
+    for f in files:
+        q = (pl.scan_parquet(f)
+             .filter(pl.col("bid").is_not_null() & pl.col("ask").is_not_null() & (pl.col("bid") > 0) & (pl.col("ask") > 0)
+                     & (pl.col("ts_recv") >= t0) & (pl.col("ts_recv") < t1))
+             .select(_bin_of(pl.col("ts_recv")).alias("t"), pl.col("ts_recv").alias("ts"), ((pl.col("bid") + pl.col("ask")) / 2).alias("px"),
+                     pl.col("conn_id").alias("conn"))
+             .filter(pl.col("t") < t1)  # an update in the last 100 ms of the range belongs to the next grid point
+             .group_by("t").agg(pl.col("ts", "px", "conn").sort_by("ts").last()))
+        parts.append(q.collect(engine="streaming"))
+    out = pl.concat(parts)
+    return out.group_by("t").agg(pl.col("ts", "px", "conn").sort_by("ts").last()).sort("t").cast(BTC_BINS_SCHEMA)
+
+
+def btc_bins(root: Path, t0: int, t1: int) -> pl.DataFrame:
+    """The BTC reference quote per 100 ms bin, from the frozen source (C.BTC_SOURCE, D-066)."""
+    if C.BTC_SOURCE == "perp":
+        return venue_bins(root, t0, t1, "binance_perp_bbo")
+    if C.BTC_SOURCE == "spot":
+        return spot_bins(root, t0, t1)
+    raise ValueError(f"unknown BTC_SOURCE {C.BTC_SOURCE!r}")
 
 
 # ---- array helpers --------------------------------------------------------------------------------------
@@ -155,6 +201,60 @@ def slope_logodds(lnB: np.ndarray, K: np.ndarray, sigma: np.ndarray, tau_eff: np
     return s, p
 
 
+# ---- age bands (design A, research/fv_gap_synthesis.md §6) ------------------------------------------------
+
+# Why these edges: the S1 curve has t50 ≈ 400 ms and t80 ≈ 1 s, so the ages where the unabsorbed share changes
+# fastest are 0–1 s; the 2–5 s band is the control that should carry ~0 at the plateau. They are feature
+# constants, not judge constants: the frozen contract (config.py) and its hash are unchanged, so this run is
+# comparable with the 2 s-gap run of 2026-11-20.
+AGE_BAND_EDGES_S = (0.0, 0.2, 0.5, 1.0, 2.0, 5.0)  # m_k = s_t · (lnB[t − e_k] − lnB[t − e_{k+1}]); the five sum to the 5 s move
+OWN_BAND_EDGES_S = (0.0, 0.5, 2.0)  # u_k = x[t − e_k] − x[t − e_{k+1}]; the two sum to the 2 s own move
+# Why a size term: the binned conditional mean E[y | m0] is concave in |m0| (research/fv_bands_analysis.md §2.3): the
+# pass-through at 0.25 s is 0.40 for a 1 bp move and 0.12 for a 25 bp move, and one β can only fit their size-weighted
+# average (0.23). b0 = m0 · min(|m0|, c) lets the rate fall linearly with size up to the cap c and stay flat beyond it,
+# so the model stays linear in its coefficients (same ridge, folds, tiers, leakage tests). c is chosen from the binned
+# curve of 11-10 / 11-17 / 11-21 (training-range days) and written down before the run (prediction in the analysis
+# note §9); it is a feature constant like the band edges, so the frozen contract and its hash are unchanged.
+BEND_C = 0.3  # log-odds; ≈ 6 bp at the median slope
+
+
+
+
+def age_bands(lnB: np.ndarray, x: np.ndarray, s: np.ndarray, win: np.ndarray, spot_ok: np.ndarray, book_ok: np.ndarray, s_ok: np.ndarray) -> dict[str, np.ndarray]:
+    """The gap split by the age of the BTC increment: m0 … m4 (slope-scaled BTC bands) and u0, u1 (own-move bands).
+
+    Why: one window averages the book's response over the age of the move (fv_gap_synthesis.md §3); with
+    t50 ≈ 400 ms a 1.9 s old increment is mostly priced and a 100 ms old one is not. One column per age
+    band lets the ridge fit measure the remaining response π[F(a+h) − F(a)] band by band instead of
+    assuming it. The own move is split the same way so its (non-reverting) part gets its own coefficient
+    instead of being subtracted one-for-one.
+    Why the slope at t for every band: the slope changes slowly within 5 s, and one scale keeps the partition
+    identity Σ_k m_k = s_t (lnB_t − lnB_{t−5 s}) exact.
+    Why the same validity as `g`: both ends of a band must be known quotes inside the same 15-min window
+    and the slope at t must exist; a band that straddles a window boundary or a stale feed is NaN."""
+    n = len(lnB)
+    out: dict[str, np.ndarray] = {}
+
+    def band(src: np.ndarray, ok: np.ndarray, a: int, b: int, scale: np.ndarray | None) -> np.ndarray:
+        # value at i is src[i − a] − src[i − b] for a < b, defined for i ≥ b
+        v = np.full(n, np.nan)
+        same = win[b:] == win[:-b]  # win is monotone, so equal ends mean the whole span is one window
+        good = same & ok[b - a:n - a] & ok[:n - b] & s_ok[b:]
+        diff = src[b - a:n - a] - src[:n - b]
+        v[b:] = np.where(good, diff * scale[b:] if scale is not None else diff, np.nan)
+        return v
+
+    e = [int(round(t / C.STEP_S)) for t in AGE_BAND_EDGES_S]
+    for k in range(len(e) - 1):
+        out[f"m{k}"] = band(lnB, spot_ok, e[k], e[k + 1], s)
+    e = [int(round(t / C.STEP_S)) for t in OWN_BAND_EDGES_S]
+    for k in range(len(e) - 1):
+        out[f"u{k}"] = band(x, book_ok, e[k], e[k + 1], None)
+    m0 = out["m0"]
+    out["b0"] = m0 * np.minimum(np.abs(m0), BEND_C)  # NaN where m0 is NaN, 0 where it is 0; odd in m0 like m0 itself
+    return out
+
+
 # ---- the day table ---------------------------------------------------------------------------------------
 
 
@@ -185,8 +285,8 @@ def build_day(root: Path, day: str, tokens: pl.DataFrame, strikes: dict[int, flo
     pc = np.clip(mid, C.P_CLIP, 1 - C.P_CLIP)
     x = np.log(pc / (1 - pc))
 
-    # -- Binance spot: last mid per bin, carried forward up to SPOT_MAX_AGE_S --
-    sp = spot_bins(root, t_lo, t_hi)
+    # -- BTC reference (perp or spot, C.BTC_SOURCE): last mid per bin, carried forward up to SPOT_MAX_AGE_S --
+    sp = btc_bins(root, t_lo, t_hi)
     spos = place(grid_t, sp["t"].to_numpy())
     spres = np.zeros(n, dtype=bool); spres[spos] = True
     px_u, sts_u = np.full(n, np.nan), np.full(n, -1, dtype=np.int64)
@@ -228,6 +328,7 @@ def build_day(root: Path, day: str, tokens: pl.DataFrame, strikes: dict[int, flo
     gu[kk:] = np.where(np.isfinite(g[kk:]), s[kk:] * (lnB[kk:] - lnB[:-kk]), np.nan)
     gv[kk:] = np.where(np.isfinite(g[kk:]), x[kk:] - x[:-kk], np.nan)
     g_alt["gu"], g_alt["gv"] = gu, gv
+    g_alt.update(age_bands(lnB, x, s, win, spot_ok, book_ok, s_ok))  # design A: the gap by age of the increment
     move1 = np.full(n, np.nan); move1[SEC_STEPS:] = (lnB[SEC_STEPS:] - lnB[:-SEC_STEPS]) * BP  # bp over the last 1 s
     move2 = np.full(n, np.nan); move2[GAP_STEPS:] = (lnB[GAP_STEPS:] - lnB[:-GAP_STEPS]) * BP
     jump = np.abs(move1) >= C.JUMP_ROW_BP
@@ -284,7 +385,7 @@ def day_summary(d: dict[str, np.ndarray]) -> dict:
     sec = d["lnB"][::SEC_STEPS]
     r = np.diff(sec) * BP
     r = r[np.isfinite(r)]
-    return {"rows": int(len(d["t"])), "book_ok": float(d["book_ok"].mean()), "spot_ok": float(d["spot_ok"].mean()),
+    return {"rows": int(len(d["t"])), "btc_source": C.BTC_SOURCE, "book_ok": float(d["book_ok"].mean()), "spot_ok": float(d["spot_ok"].mean()),
             "score_ok": float(d["score_ok"].mean()), "fit_ok": float(d["fit_ok"].mean()), "last_ok": float(d["last_ok"].mean()),
             "jump_rows": int((d["jump"] & d["score_ok"]).sum()), "moves_ge5bp_1s": int((np.abs(r) >= C.JUMP_DAY_BP).sum()),
             "rv_1s_bp": float(np.sqrt(np.mean(r * r))) if len(r) else float("nan"),

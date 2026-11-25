@@ -91,7 +91,7 @@ def choose_lambda(stats: list[dict], v_h: np.ndarray, kind: str, grid: tuple[flo
     return best, losses
 
 
-def fit_dictionary(stats: list[dict], weighting: str = "W3_horizon_huber", lam: float | None = None) -> dict:
+def fit_dictionary(stats: list[dict], weighting: str = C.SCORED_WEIGHTING, lam: float | None = None) -> dict:
     """One fold's dictionary fit: A, the curve on the eight horizons, plateau and half-time per feature."""
     kind = weight_set(weighting)
     v_h = horizon_weights(stats, weighting)
@@ -129,3 +129,4 @@ def predict(A: np.ndarray, Z: np.ndarray) -> np.ndarray:
 
 def curve_on(A: np.ndarray, h: np.ndarray) -> np.ndarray:
     return curve(A, h)
+    

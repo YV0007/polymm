@@ -41,7 +41,7 @@ A stage adds itself to the dashboard with **one file in its own package** and no
 1. Write `src/polymm/<pkg>/card.py` with `build(repo: Path) -> list[dict]`. Read only that stage's own report files (`reports/<pkg>/…` or `research/<pkg>/…`); never recompute research there. Use the helpers in `src/polymm/cards.py` (`kpi`, `chart`, `table`, `read_csv`, `file_date`); the schema is in its docstring. Fill the verdict sentence from the data (f-strings), so a rerun can't leave stale words. One card per result; a stage whose runs pile up (the fair-value harness) builds one card per run plus a ladder card.
 2. Run `.venv/bin/polymm dashboard`. The new card shows in `dashboard_log/CHANGELOG.md` as "New result · …"; a malformed one fails the check "card <id> is valid".
 3. Upload and repoint as below (or wait for the Sunday refresh). The card appears on Latest and under its tab with no page change.
-4. When a result is parked or superseded, change the card's `status`; it stays visible, marked, and drops out of the header.
+4. When a result is parked or superseded, change the card's `status`; it stays visible, marked, and drops out of the header. The fair-value card derives the status from the run's BTC source (`run.json` → `btc_source`): runs on the Binance perp are current, runs on the spot are superseded (D-066); the ladder table shows both with the source and the days, and "best rung" is chosen among the current ones only.
 
 ## Upload and repoint (after any `polymm dashboard`)
 

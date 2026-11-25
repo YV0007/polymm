@@ -150,7 +150,7 @@ def run_fold(store: DayStore, days: list[str], i: int, feats: list[str], weighti
     free = F.fit_free(stats)
     kparams, ksse = KF.choose([p["kalman"] for p in pieces])
     t = store.table(test)
-    fc = forecasts(t, feats, {"model": fits["W3_horizon_huber"], "W1": fits["W1_none"], "W2": fits["W2_horizon"]}, kparams)
+    fc = forecasts(t, feats, {"model": fits[C.SCORED_WEIGHTING], "W1": fits["W1_none"], "W3": fits[C.SIDE_WEIGHTING]}, kparams)
     rows = score_day(t, fc, i, test)
     gw = {}
     for alt in C.GAP_WINDOW_SENSITIVITY_S:  # W sensitivity: the same fit on g1/g2/g5, scored at the quote horizons
@@ -164,7 +164,7 @@ def run_fold(store: DayStore, days: list[str], i: int, feats: list[str], weighti
 
 
 def curve_table(folds: list[dict]) -> pl.DataFrame:
-    """β at every horizon per fold, weighting and feature, plus the free fit (W3 statistics)."""
+    """β at every horizon per fold, weighting and feature, plus the free fit (Huber statistics)."""
     out = []
     for f in folds:
         for w, r in f["fits"].items():
@@ -266,39 +266,39 @@ def _shift_feature(t: dict, feat: str, k: int) -> np.ndarray:
 
 def leakage_tests(store: DayStore, days: list[str], feats: list[str]) -> pl.DataFrame:
     """On the last fold: (1) targets permuted inside each training day → the model must score like zero;
-    (2) the feature delayed by 1 s → must score worse than the live feature; (3) the feature taken 1 s in the
-    FUTURE → must score far better (shows the test can see a leak).
+    (2) every feature column delayed by 1 s → must score worse than the live features; (3) a pure future
+    quantity as the only feature → must score far better (shows the test can see a leak).
     # Why: tests (2) and (3) refit the curve on the shifted feature. With the live coefficients a future gap
     # scores WORSE than live (run of 2026-11-20): g_{t+1s} contains −(x_{t+1s} − x_t), the 1 s target with a
-    # minus sign, so β_live · g_{t+1s} points the wrong way. A leak is only visible to a fit that can use it."""
+    # minus sign, so β_live · g_{t+1s} points the wrong way. A leak is only visible to a fit that can use it.
+    # Why all columns are shifted together (2026-11-22, the age-band set): delaying one band of seven would
+    # just hand its information to the neighbouring band; the test is about the row's information set."""
     i = len(days) - 1
     train, test = days[:i], days[i]
     k = int(round(1.0 / C.STEP_S))
-    feat = feats[0]
     rows = []
-    ref_stats = [store.pieces(d)["stats"] for d in train]
-    base_fit = F.fit_dictionary(ref_stats)
     t_test = store.table(test)
 
-    def score(fit_: dict, Zcol: np.ndarray, label: str) -> None:
-        Z = np.where(np.isfinite(Zcol), Zcol, 0.0)[:, None]
-        fc = {"zero": np.zeros((H, len(Zcol))), label: F.predict(fit_["A"], Z)}
+    def score(fit_: dict, Z: np.ndarray, label: str) -> None:
+        Zf = np.where(np.isfinite(Z), Z, 0.0)
+        fc = {"zero": np.zeros((H, len(Z))), label: F.predict(fit_["A"], Zf)}
         for r in score_day(t_test, fc, i, test):
             if r["block"] == "all" and r["metric"] == "cent_rmse" and r["h"] in C.QUOTE_HORIZONS_S:
                 rows.append({"test": label, "cand": r["cand"], "h": r["h"], "cent_rmse": r["value"]})
 
     def refit_shifted(shift: int) -> dict:
-        # Why: one-feature stats on the shifted column; the training tables are re-read from the cache,
+        # Why: statistics on the shifted columns; the training tables are re-read from the cache,
         # three at a time at most (DayStore keeps ≤ 3 in memory), so this costs ~1 s per training day.
         st = []
         for d in train:
             t = dict(store.table(d))
-            t[feat] = _shift_feature(t, feat, shift)
-            st.append(S.day_stats(t, [feat]))
+            for f in feats:
+                t[f] = _shift_feature(t, f, shift)
+            st.append(S.day_stats(t, feats))
         return F.fit_dictionary(st)
 
-    g_live = t_test[feat].astype(np.float64)
-    score(base_fit if len(feats) == 1 else F.fit_dictionary([S.day_stats(store.table(d), [feat]) for d in train]), g_live, "live")
+    base_fit = F.fit_dictionary([store.pieces(d)["stats"] for d in train])
+    score(base_fit, S.design(t_test, feats), "live")
     # (1) shuffled targets: rebuild the training statistics with y permuted within each day
     sh_stats = []
     rng = np.random.default_rng(0)
@@ -306,10 +306,13 @@ def leakage_tests(store: DayStore, days: list[str], feats: list[str]) -> pl.Data
         t = dict(store.table(d))
         perm = rng.permutation(len(t["x"]))
         t["y"], t["yok"] = t["y"][:, perm], t["yok"][:, perm]
-        sh_stats.append(S.day_stats(t, [feat]))
-    score(F.fit_dictionary(sh_stats), g_live, "shuffled_targets")
-    # (2) delayed feature: what we knew 1 s ago, with its own curve
-    score(refit_shifted(k), _shift_feature(t_test, feat, k), "feature_delayed_1s")
+        sh_stats.append(S.day_stats(t, feats))
+    score(F.fit_dictionary(sh_stats), S.design(t_test, feats), "shuffled_targets")
+    # (2) delayed features: what we knew 1 s ago, with their own curves
+    t_del = dict(t_test)
+    for f in feats:
+        t_del[f] = _shift_feature(t_test, f, k)
+    score(refit_shifted(k), S.design(t_del, feats), "feature_delayed_1s")
     # (3) future feature: the leak the test must catch, with its own curve. The leak is the contract's own move
     # over the next second, x_{t+1s} − x_t.
     # Why: the gap taken 1 s ahead does NOT work as a leak probe even when refitted (run of 2026-11-20: 0.5795
@@ -324,8 +327,8 @@ def leakage_tests(store: DayStore, days: list[str], feats: list[str]) -> pl.Data
         return z
     fut_stats = []
     for d in train:
-        t = dict(store.table(d)); t[feat] = future_move(t); fut_stats.append(S.day_stats(t, [feat]))
-    score(F.fit_dictionary(fut_stats), future_move(t_test), "feature_future_1s")
+        t = dict(store.table(d)); t["_future"] = future_move(t); fut_stats.append(S.day_stats(t, ["_future"]))
+    score(F.fit_dictionary(fut_stats), future_move(t_test)[:, None], "feature_future_1s")
     return pl.DataFrame(rows)
 
 
@@ -344,5 +347,5 @@ def run_judge(store: DayStore, days: list[str], feats: list[str]) -> dict:
     out = {"days": days, "feats": feats, "jump_days": sorted(jset), "summaries": summaries, "folds": folds, "rows": rows, "curves": curves,
            "d13": d13_check(curves), "d14_model": d14_table(rows, "model", jset), "d14_kalman": d14_table(rows, "kalman", jset, ("zero", "theo")),
            "d14_theo": d14_table(rows, "theo", jset, ("zero",)), "summary": summarise(rows), "config_hash": C.config_hash(),
-           "d13_errors": d14_table(rows, "model", jset, ("W1", "W2"))}
+           "d13_errors": d14_table(rows, "model", jset, ("W1", "W3"))}
     return out

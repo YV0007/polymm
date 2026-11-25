@@ -122,6 +122,31 @@ def test_metrics_tick_capture_batch_se():
     assert nb == 6 and se > 0
 
 
+def test_age_bands_sum_to_the_moves_on_a_synthetic_day():
+    # a synthetic day: a random-walk lnB and x, slope 1000, two 15-min windows, every quote valid
+    rng = np.random.default_rng(7)
+    n = 4000
+    lnB = np.cumsum(rng.normal(0, 1e-5, n)); x = np.cumsum(rng.normal(0, 0.01, n))
+    s = np.full(n, 1000.0); ok = np.ones(n, bool)
+    win = np.where(np.arange(n) < 2500, 0, 900)
+    b = D.age_bands(lnB, x, s, win, ok, ok, ok)
+    assert set(b) == {"m0", "m1", "m2", "m3", "m4", "u0", "u1", "b0"}  # b0 joined the bands in D-065
+    k5, k2 = int(round(5.0 / C.STEP_S)), int(round(2.0 / C.STEP_S))
+    msum = b["m0"] + b["m1"] + b["m2"] + b["m3"] + b["m4"]
+    exp5 = np.full(n, np.nan); exp5[k5:] = s[k5:] * (lnB[k5:] - lnB[:-k5])
+    usum = b["u0"] + b["u1"]
+    exp2 = np.full(n, np.nan); exp2[k2:] = x[k2:] - x[:-k2]
+    inside = np.isfinite(msum)
+    assert np.allclose(msum[inside], exp5[inside]) and np.allclose(usum[np.isfinite(usum)], exp2[np.isfinite(usum)])
+    # the first 5 s of the day and of the second window are NaN (a band never crosses a window boundary) …
+    assert np.isnan(msum[:k5]).all() and np.isnan(msum[2500:2500 + k5]).all() and np.isfinite(msum[2500 + k5])
+    # … while the shortest band only needs 0.2 s inside the window; a stale spot quote kills the bands that touch it
+    assert np.isfinite(b["m0"][2502]) and np.isnan(b["m0"][2501])
+    sp = ok.copy(); sp[1000] = False
+    b2 = D.age_bands(lnB, x, s, win, sp, ok, ok)
+    assert np.isnan(b2["m0"][1000]) and np.isnan(b2["m0"][1002]) and np.isfinite(b2["m0"][1003]) and np.isnan(b2["m4"][1020]) and np.isnan(b2["m4"][1050]) and np.isfinite(b2["m4"][1049])
+
+
 class _FakeStore:
     def __init__(self, days):
         self.days = days
@@ -146,3 +171,61 @@ def test_judge_end_to_end_on_synthetic_days():
     # Gaussian noise, no outliers: the three weightings give the same curve to within a few thousandths
     assert (R["d13"]["delta_vs_W2"].abs() < 0.02).all()
     assert set(R["summary"]["metric"].unique().to_list()) >= {"cent_rmse", "cent_mae", "capture_slope", "tick_precision"}
+
+
+def test_venue_bins_last_update_per_bin_and_ceil_rule(tmp_path):
+    # a tiny feeds table in the bucket layout: two hour files, updates on either side of a bin edge and of a file edge
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    base = tmp_path / "feeds" / "tables" / "binance_perp_bbo" / "dt=2026-01-01"
+    ns = D.NS
+    t0 = 1_767_225_600 * ns  # 2026-01-01 00:00:00 UTC
+    def write(hour: str, rows: list[tuple[int, int, float, float]]):
+        (base / f"hour={hour}").mkdir(parents=True)
+        tbl = pa.table({"ts_recv": pa.array([r[0] for r in rows], pa.int64()), "conn_id": pa.array([r[1] for r in rows], pa.int32()),
+                        "ts_venue": pa.array([r[0] for r in rows], pa.int64()), "ts_tx": pa.array([r[0] for r in rows], pa.int64()),
+                        "update_id": pa.array(range(len(rows)), pa.int64()), "bid": pa.array([r[2] for r in rows]), "bid_qty": pa.array([1.0] * len(rows)),
+                        "ask": pa.array([r[3] for r in rows]), "ask_qty": pa.array([1.0] * len(rows))})
+        pq.write_table(tbl, base / f"hour={hour}" / "part-binance_perp_bbo.parquet")
+    ms = ns // 1000
+    write("00", [(t0 + 30 * ms, 1, 100.0, 102.0),   # bin t0+100ms (ceil)
+                 (t0 + 100 * ms, 1, 100.0, 104.0),  # exactly on the grid point: same bin, later → wins
+                 (t0 + 150 * ms, 1, 110.0, 112.0),  # bin t0+200ms
+                 (t0 + 3600 * ns - 20 * ms, 1, 200.0, 202.0),  # bin t0+3600 s exactly (ceil of 3599.98 s)
+                 (t0 + 3600 * ns + 10 * ms, 1, 210.0, 212.0)])  # bin t0+3600.1 s, written to hour=00 (the recorder rotates late)
+    write("01", [(t0 + 3600 * ns + 40 * ms, 2, 300.0, 302.0),   # same bin as the previous row (file edge), later → wins
+                 (t0 + 3600 * ns + 250 * ms, 2, 0.0, 400.0)])     # bid 0: dropped
+    b = D.venue_bins(tmp_path, t0, t0 + 2 * 3600 * ns)
+    assert b.columns == ["t", "ts", "px", "conn"] and b["t"].is_sorted()
+    got = dict(zip(b["t"].to_list(), b["px"].to_list()))
+    assert got == {t0 + 100 * ms: 102.0, t0 + 200 * ms: 111.0, t0 + 3600 * ns: 201.0, t0 + 3600 * ns + 100 * ms: 301.0}
+    assert b.filter(pl.col("t") == t0 + 3600 * ns + 100 * ms)["conn"][0] == 2
+    # the range end is exclusive and the ceil rule pushes an update in the last 100 ms past it
+    assert D.venue_bins(tmp_path, t0, t0 + 3600 * ns)["t"].to_list() == [t0 + 100 * ms, t0 + 200 * ms]  # the 3599.98 s update → bin 3600 s = t1, out
+    assert D.venue_bins(tmp_path, t0 + 86400 * ns, t0 + 2 * 86400 * ns).height == 0  # no partition: empty frame, same schema
+    assert D.venue_bins(tmp_path, t0 + 86400 * ns, t0 + 2 * 86400 * ns).schema == b.schema
+
+
+def test_btc_source_is_part_of_the_contract():
+    # Why: a run on another BTC series must not compare itself with an earlier one (E18, D-066)
+    h_perp = C.config_hash()
+    assert C.BTC_SOURCE == "perp" and C.frozen()["BTC_SOURCE"] == "perp"
+    try:
+        C.set_btc_source("spot")
+        assert C.config_hash() != h_perp
+        import pytest
+        with pytest.raises(ValueError):
+            C.set_btc_source("okx")
+    finally:
+        C.set_btc_source("perp")
+    assert C.config_hash() == h_perp
+
+
+def test_stream_columns_cover_every_horizon():
+    from polymm.fv import stream as ST
+    assert list(ST.YHAT_COLS) == ["yhat_0.1", "yhat_0.25", "yhat_0.5", "yhat_1", "yhat_2", "yhat_5", "yhat_30", "yhat_60"]
+    assert ST.yhat_col(0.25) == "yhat_0.25" and ST.yhat_col(60.0) == "yhat_60"
+    stats = [S.day_stats(_fake_day(s), ["g"]) for s in range(3)]
+    fit = F.fit_dictionary(stats, "W2_horizon"); fit["feats"] = ["g"]
+    s = ST.day_stream(_fake_day(9, n=5000), fit)
+    assert set(ST.YHAT_COLS) <= set(s.columns) and s.height == 5000 and s["t"].is_sorted()

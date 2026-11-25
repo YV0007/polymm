@@ -18,8 +18,10 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from . import config as C
 
-COLORS = {"zero": "#8a8a8a", "theo": "#e08a1e", "kalman": "#2b6cb0", "model": "#1f8a4c", "W1": "#b07cc6", "W2": "#c6a37c", "free": "#1f8a4c"}
-LABELS = {"zero": "(a) zero", "theo": "(b) theo", "kalman": "(c) Kalman", "model": "linear core (W3)", "W1": "W1 no weights", "W2": "W2 horizon weights"}
+COLORS = {"zero": "#8a8a8a", "theo": "#e08a1e", "kalman": "#2b6cb0", "model": "#1f8a4c", "W1": "#b07cc6", "W2": "#c6a37c", "W3": "#c6a37c", "free": "#1f8a4c"}
+# Why a map: each rung of the feature ladder was pre-registered in its own note; the report must point at the right one.
+PREDICTIONS = {"gap": "research/fv_gap_feature.md §1", "gap_split": "research/fv_gap_feature.md §3.4", "bands": "research/fv_gap_synthesis.md §7"}
+LABELS = {"zero": "(a) zero", "theo": "(b) theo", "kalman": "(c) Kalman", "model": "linear core (W2)", "W1": "W1 no weights", "W2": "W2 horizon weights", "W3": "W3 horizon weights + Huber"}
 
 
 def _md(df: pl.DataFrame, floatfmt: str = "{:.4f}") -> str:
@@ -44,18 +46,22 @@ def _mean_curve(curves: pl.DataFrame, weighting: str, feat: str) -> tuple[np.nda
 def plot_curves(R: dict, out: Path) -> None:
     feats = R["feats"]
     hs = np.asarray(C.HORIZONS_S)
-    fig, axes = plt.subplots(1, len(feats), figsize=(6.5 * len(feats), 4.6), squeeze=False)
-    for ax, feat in zip(axes[0], feats):
+    ncol = min(len(feats), 4)  # Why: seven band columns in one row would be 45 inches wide; wrap at four
+    nrow = (len(feats) + ncol - 1) // ncol
+    fig, axes = plt.subplots(nrow, ncol, figsize=(6.5 * ncol, 4.6 * nrow), squeeze=False)
+    for ax in axes.ravel()[len(feats):]:
+        ax.set_visible(False)
+    for ax, feat in zip(axes.ravel(), feats):
         for w, col, lab in (("W1_none", COLORS["W1"], "W1 none"), ("W2_horizon", COLORS["W2"], "W2 1/σ_h²"), ("W3_horizon_huber", COLORS["model"], "W3 1/σ_h² + Huber")):
             m, s = _mean_curve(R["curves"], w, feat)
-            ax.plot(hs, m, "-", color=col, lw=2 if w.startswith("W3") else 1.4, label=lab)
-            if w.startswith("W3"):
+            ax.plot(hs, m, "-", color=col, lw=2 if w == C.SCORED_WEIGHTING else 1.4, label=lab)
+            if w == C.SCORED_WEIGHTING:
                 ax.fill_between(hs, m - s, m + s, color=col, alpha=0.15, lw=0)
         m, s = _mean_curve(R["curves"], "free", feat)
         ax.errorbar(hs, m, yerr=s, fmt="o", color="#222", ms=4, capsize=2, label="free per-horizon fit")
         ax.axhline(0, color="#999", lw=0.6)
         ax.set_xscale("log"); ax.set_xlabel("horizon h (s)"); ax.set_ylabel(f"β(h): response to one unit of {feat}")
-        ax.set_title(f"{feat}: impulse-response curve, mean over {len(R['folds'])} folds, band = fold sd (W3)")
+        ax.set_title(f"{feat}: impulse-response curve, mean over {len(R['folds'])} folds, band = fold sd ({C.SCORED_WEIGHTING[:2]})")
         ax.legend(fontsize=8, loc="upper left"); ax.grid(alpha=0.25)
     fig.tight_layout(); fig.savefig(out, dpi=130); plt.close(fig)
 
@@ -128,15 +134,16 @@ def write_report(R: dict, out_dir: Path, research_md: Path, png_dir: Path, name:
     for k in ("d13", "d14_model", "d14_kalman", "d14_theo", "d13_errors"):
         R[k].write_csv(out_dir / f"{k}.csv")
     pl.DataFrame([{"day": d, **s} for d, s in R["summaries"].items()]).write_csv(out_dir / "days.csv")
-    folds = pl.DataFrame([{"fold": f["fold"], "test_day": f["test_day"], "n_train": f["n_train"], "lam_W3": f["fits"]["W3_horizon_huber"]["lam"],
+    folds = pl.DataFrame([{"fold": f["fold"], "test_day": f["test_day"], "n_train": f["n_train"], "lam_scored": f["fits"][C.SCORED_WEIGHTING]["lam"],
                            "kalman_kappa": f["kalman"][0], "kalman_gain": f["kalman"][1], "kalman_pass": f["kalman"][2],
-                           **{f"plateau_{ft}": float(f["fits"]["W3_horizon_huber"]["plateau"][j]) for j, ft in enumerate(R["feats"])},
-                           **{f"t50_{ft}": float(f["fits"]["W3_horizon_huber"]["half_time"][j]) for j, ft in enumerate(R["feats"])}} for f in R["folds"]])
+                           **{f"plateau_{ft}": float(f["fits"][C.SCORED_WEIGHTING]["plateau"][j]) for j, ft in enumerate(R["feats"])},
+                           **{f"t50_{ft}": float(f["fits"][C.SCORED_WEIGHTING]["half_time"][j]) for j, ft in enumerate(R["feats"])}} for f in R["folds"]])
     folds.write_csv(out_dir / "folds.csv")
     if leak is not None:
         leak.write_csv(out_dir / "leakage.csv")
     with open(out_dir / "run.json", "w") as f:
-        json.dump({"config_hash": R["config_hash"], "days": R["days"], "feats": R["feats"], "jump_days": R["jump_days"], "config": {k: str(v) for k, v in C.frozen().items()}}, f, indent=1)
+        json.dump({"config_hash": R["config_hash"], "btc_source": C.BTC_SOURCE, "days": R["days"], "feats": R["feats"], "jump_days": R["jump_days"],
+                   "config": {k: str(v) for k, v in C.frozen().items()}}, f, indent=1)
     plots = {"curves": plot_curves, "errors": plot_errors, "folds": plot_folds, "breakdown": plot_breakdown}
     for pname, fn in plots.items():
         fn(R, out_dir / f"{pname}.png")
@@ -147,13 +154,13 @@ def write_report(R: dict, out_dir: Path, research_md: Path, png_dir: Path, name:
     summ = R["summary"]
     n_folds = len(R["folds"])
     md = [f"# Fair-value harness, phase 1 run: features {R['feats']}", "",
-          f"> Generated by `polymm-fv judge` on {C.FREEZE_DATE}; config hash `{R['config_hash']}`; days {R['days'][0]} → {R['days'][-1]} "
+          f"> Generated by `polymm-fv judge` on {C.FREEZE_DATE}; config hash `{R['config_hash']}`; BTC source `{C.BTC_SOURCE}` (D-066); days {R['days'][0]} → {R['days'][-1]} "
           f"({len(R['days'])} days, {n_folds} walk-forward folds, min {C.MIN_TRAIN_DAYS} training days); jump days {R['jump_days']}. "
-          f"Tables and CSVs under `{out_dir}`. Predictions to compare with: `research/fv_gap_feature.md` §1.", ""]
+          f"Tables and CSVs under `{out_dir}`. Predictions to compare with: `{PREDICTIONS.get(name, 'research/fv_gap_feature.md §1')}`.", ""]
 
     md += ["## 1. Headline: RMS cent error at the quote horizons, mean over test days", ""]
     head = summ.filter((pl.col("metric") == "cent_rmse") & (pl.col("block") == "all") & pl.col("h").is_in(list(C.QUOTE_HORIZONS_S)))
-    md += [_md(head.pivot(on="cand", index="h", values="mean").select(["h"] + [c for c in ("zero", "theo", "kalman", "model", "W1", "W2") if c in head["cand"].unique().to_list()])), ""]
+    md += [_md(head.pivot(on="cand", index="h", values="mean").select(["h"] + [c for c in ("zero", "theo", "kalman", "model", "W1", "W3") if c in head["cand"].unique().to_list()])), ""]
     md += ["Same, on jump rows (|1 s BTC move| ≥ 1 bp):", ""]
     hj = summ.filter((pl.col("metric") == "cent_rmse") & (pl.col("block") == "jump") & pl.col("h").is_in(list(C.QUOTE_HORIZONS_S)))
     md += [_md(hj.pivot(on="cand", index="h", values="mean").select(["h"] + [c for c in ("zero", "theo", "kalman", "model") if c in hj["cand"].unique().to_list()])), ""]
@@ -162,7 +169,7 @@ def write_report(R: dict, out_dir: Path, research_md: Path, png_dir: Path, name:
     md += [_md(hm.pivot(on="cand", index="h", values="mean").select(["h"] + [c for c in ("zero", "theo", "kalman", "model") if c in hm["cand"].unique().to_list()])), ""]
 
     md += ["## 2. The curve", "", f"![curves]({rel}/{name}_curves.png)", ""]
-    c3 = R["curves"].filter(pl.col("weighting") == "W3_horizon_huber").group_by(["feat", "h"]).agg(pl.col("beta").mean().alias("beta"), pl.col("beta").std().alias("fold_sd")).sort("feat", "h")
+    c3 = R["curves"].filter(pl.col("weighting") == C.SCORED_WEIGHTING).group_by(["feat", "h"]).agg(pl.col("beta").mean().alias("beta"), pl.col("beta").std().alias("fold_sd")).sort("feat", "h")
     md += [_md(c3), ""]
     md += [_md(folds.select([c for c in folds.columns if c.startswith(("fold", "test_day", "lam", "plateau", "t50"))]), "{:.3f}"), ""]
 
@@ -174,7 +181,7 @@ def write_report(R: dict, out_dir: Path, research_md: Path, png_dir: Path, name:
     md += [f"![errors]({rel}/{name}_errors.png)", "", f"![folds]({rel}/{name}_folds.png)", ""]
 
     md += ["## 4. D13 loss-weighting check", "", "β at the quote horizons under the three weightings; pass = |Δ vs W2| ≤ fold sd of W2.", "", _md(R["d13"]), "",
-           "Out-of-sample RMS cent error, W3 (the frozen weighting) against W1 and W2 (positive = W3 better):", "",
+           f"Out-of-sample RMS cent error, {C.SCORED_WEIGHTING[:2]} (the scored weighting, D-062) against W1 and W3 (positive = {C.SCORED_WEIGHTING[:2]} better):", "",
            _md(R["d13_errors"].filter(pl.col("h").is_in(list(C.QUOTE_HORIZONS_S))).select("bench", "block", "h", "n", "wins", "mean", "sd", "t", "tier")), ""]
 
     md += ["## 5. Fraction of the move captured (jump rows) and tick crossings", ""]

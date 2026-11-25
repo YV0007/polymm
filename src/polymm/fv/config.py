@@ -24,7 +24,13 @@ QUOTE_HORIZONS_S = (0.25, 1.0)  # where the acceptance rule and the D13 check lo
 WINDOW_S = 900  # btc_15m contract length
 EDGE_S = (30, 60)  # first 30 s of a window excluded; last 60 s kept out of the fit and scored apart (D10)
 BOOK_MAX_AGE_S = 10.0  # a book quote older than this is "unknown", not stale-but-usable
-SPOT_MAX_AGE_S = 2.0  # same for Binance spot (S0: p50 staleness is ~130 ms; 2 s is a pipe incident)
+SPOT_MAX_AGE_S = 2.0  # same for the BTC reference quote, perp or spot (S0: p50 staleness is ~130 ms; 2 s is a pipe incident)
+# Why the BTC source is a frozen constant (D-066): every feature and the Kalman benchmark are built from lnB, so a run
+# on another reference series is another contract and must not compare itself with an earlier one (E18, the hash).
+# "perp" = Binance USDT-M futures bookTicker (feeds/tables/binance_perp_bbo; co-leads price discovery, D-048);
+# "spot" = Binance spot bookTicker (spot/spot_quotes; the only series back to 11-07, follows the perp by ~25 ms).
+BTC_SOURCE = "perp"
+_BTC_SOURCES = ("perp", "spot")
 RECONNECT_WARMUP_S = 2.0  # rows within 2 s after a connection change are catch-up frames (grid.py WARMUP_S)
 P_CLIP = 1e-3  # log-odds of 0 or 1 is infinite; the venue's own range is [0.001, 0.999]
 FIT_P_BAND = (0.05, 0.95)  # rows enter the FIT only with the mid inside this band; the judge scores every valid row
@@ -69,6 +75,19 @@ T_CLEAR = math.sqrt(13)
 T_MARGINAL = 2.0
 SIGN_ALPHA = 0.05
 D13_WEIGHTINGS = ("W1_none", "W2_horizon", "W3_horizon_huber")
+# Why two named weightings (D-062): the scored model is what D14 judges; the side model is fitted from the same
+# statistics and scored beside it, so the Huber question is answered on forward days, not by rerunning the past
+SCORED_WEIGHTING = "W2_horizon"  # 1/σ_h² horizon weights, squared loss
+SIDE_WEIGHTING = "W3_horizon_huber"  # 1/σ_h² + one-step Huber, reported as "W3"
+
+
+
+def set_btc_source(source: str) -> None:
+    """Switch the BTC reference series for this process (CLI `--btc-source`); the hash follows, so the cache keys,
+    `run.json` and the report all say which series produced them."""
+    if source not in _BTC_SOURCES:
+        raise ValueError(f"btc_source must be one of {_BTC_SOURCES}, got {source!r}")
+    globals()["BTC_SOURCE"] = source
 
 
 def sign_threshold(n_days: int, alpha: float = SIGN_ALPHA) -> int:

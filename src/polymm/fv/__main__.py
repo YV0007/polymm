@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--root", default="data_vps")
     ap.add_argument("--ref", default="reports/fair/reference/markets_ref.parquet")
     ap.add_argument("--cache", default="reports/fv/cache")
+    ap.add_argument("--btc-source", default=C.BTC_SOURCE, choices=("perp", "spot"),
+                    help="the BTC reference series lnB is built from (D-066); part of the frozen contract, so the hash and the cache keys follow it")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("build", "judge"):
         p = sub.add_parser(name)
@@ -40,12 +42,14 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("config")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    C.set_btc_source(a.btc_source)  # Why before anything else: config_hash() is read by the cache keys and run.json
     if a.cmd == "config":
         print(json.dumps({k: str(v) for k, v in C.frozen().items()}, indent=1)); print("hash", C.config_hash()); return
     from .judge import DayStore, leakage_tests, run_judge
     feats = a.feats.split(",")
     days = parse_days(a.days)
     store = DayStore(Path(a.root), Path(a.ref), Path(a.cache), feats)
+    logging.info("btc source %s, config hash %s", C.BTC_SOURCE, C.config_hash())
     t0 = time.time()
     if a.cmd == "build":
         for d in days:
