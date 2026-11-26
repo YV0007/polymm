@@ -141,10 +141,16 @@ FEEDS: dict[str, FeedSpec] = {
             {"channel": "funding-rate", "instId": "BTC-USDT-SWAP"}]})],
         ping=("ping", 20), drop=("pong",),
     ),
+    # Why orderbook.1 beside orderbook.50 (2026-11-26): the grid read Bybit's top from the 100 ms ticker, which made
+    # Bybit look late on a fine clock; the level-1 book is pushed at 10 ms (docs: "Level 1 data, push frequency: 10ms";
+    # level 50 is 20 ms) and on linear it is snapshot-only (every frame is the full top: `b`, `a` one level each,
+    # `u`, `seq`, `cts`; re-sent with the same `u` after 3 s without a change). Same connection: Bybit sets no args
+    # limit for futures, and the stream is small (≤ 100 frames/s of ~150 B). Table `bybit_bbo`.
     "bybit": FeedSpec(
         name="bybit",
         url="wss://stream.bybit.com/v5/public/linear",
-        subscribe=[_j({"op": "subscribe", "args": ["orderbook.50.BTCUSDT", "publicTrade.BTCUSDT", "allLiquidation.BTCUSDT", "tickers.BTCUSDT"]})],
+        subscribe=[_j({"op": "subscribe", "args": ["orderbook.1.BTCUSDT", "orderbook.50.BTCUSDT", "publicTrade.BTCUSDT", "allLiquidation.BTCUSDT",
+                                                   "tickers.BTCUSDT"]})],
         ping=(_j({"op": "ping"}), 20),
     ),
     "hyperliquid": FeedSpec(

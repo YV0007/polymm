@@ -118,8 +118,21 @@ class _Gaps:
         self.gaps = 0
         self.table = {"binance_perp_book": "binance_depth", "binance_spot_depth": "binance_depth", "bybit": "bybit_book",
                       "coinbase": "coinbase_heartbeat", "okx": "okx_bbo"}.get(feed)
+        # Why a second chain for bybit: the feed carries two sequenced streams; the level-1 top (bybit_bbo) is checked on
+        # `seq` (the cross sequence, non-decreasing across all book levels), `u` may repeat (3 s re-snapshots)
+        self.bbo_seen = None
+        self.bbo_msgs = 0
+        self.bbo_decreases = 0
 
     def update(self, rows: Rows) -> None:
+        if self.feed == "bybit" and rows.get("bybit_bbo"):
+            for r in rows["bybit_bbo"]:
+                if r[9] is None:
+                    continue
+                self.bbo_msgs += 1
+                if self.bbo_seen is not None and self.bbo_seen[0] == r[1] and r[9] < self.bbo_seen[1]:
+                    self.bbo_decreases += 1
+                self.bbo_seen = (r[1], r[9])
         t = self.table
         if not t or not rows.get(t):
             return
@@ -163,7 +176,10 @@ class _Gaps:
         if not self.table or not self.msgs:
             return {}
         name = {"coinbase_heartbeat": "sequence_resets", "okx_bbo": "non_increasing"}.get(self.table, "gaps")
-        return {self.table: {"msgs": self.msgs, name: self.gaps}}
+        out = {self.table: {"msgs": self.msgs, name: self.gaps}}
+        if self.bbo_msgs:
+            out["bybit_bbo"] = {"msgs": self.bbo_msgs, "seq_decreases": self.bbo_decreases}
+        return out
 
 
 def parse_hour(root: Path, feed: str, day: str, hour: str) -> dict:

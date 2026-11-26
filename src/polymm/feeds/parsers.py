@@ -45,6 +45,9 @@ SCHEMAS: dict[str, pa.Schema] = {
     "okx_liq": _s([("ts_venue", _NS), ("inst", S), ("side", S), ("pos_side", S), ("price", F), ("size", F), ("loss", F)]),
     "okx_funding": _s([("ts_venue", _NS), ("inst", S), ("funding_rate", F), ("next_funding_rate", F), ("funding_time", _NS), ("next_funding_time", _NS)]),
     "bybit_book": _s([("ts_venue", _NS), ("ts_match", _NS), ("kind", S), ("update_id", I), ("seq", I), ("side", S), ("price", F), ("size", F)]),
+    # Why a wide row and not level rows: orderbook.1 is snapshot-only on linear (one bid, one ask per frame), so one
+    # row per frame is the top of book as the venue saw it at `ts_match` (cts); read like binance_perp_bbo / okx_bbo
+    "bybit_bbo": _s([("ts_venue", _NS), ("ts_match", _NS), ("bid", F), ("ask", F), ("bid_sz", F), ("ask_sz", F), ("update_id", I), ("seq", I)]),
     "bybit_trades": _s([("ts_venue", _NS), ("trade_id", S), ("side", S), ("price", F), ("size", F), ("tick_dir", S), ("is_block", B)]),
     "bybit_liq": _s([("ts_venue", _NS), ("side", S), ("price", F), ("size", F)]),
     "bybit_ticker": _s([("ts_venue", _NS), ("kind", S), ("last_price", F), ("mark_price", F), ("index_price", F), ("open_interest", F),
@@ -210,7 +213,13 @@ def parse_bybit(ts: int, c: int, d: dict, out: Rows) -> None:
             raise ValueError(f"bybit error frame: {d}")
         return
     tv, kind, x = _ms(d.get("ts")), d.get("type"), d.get("data")
-    if topic.startswith("orderbook."):
+    if topic.startswith("orderbook.1."):
+        # Why not through bybit_book: level 1 carries no deltas (docs: "level 1 data has snapshot message only"), a
+        # frame with an empty side would be a venue anomaly, kept as null so the staleness and gap checks still see it
+        b = (x.get("b") or [[None, None]])[0]
+        a = (x.get("a") or [[None, None]])[0]
+        out["bybit_bbo"].append((ts, c, tv, _ms(d.get("cts")), _f(b[0]), _f(a[0]), _f(b[1]), _f(a[1]), _i(x.get("u")), _i(x.get("seq"))))
+    elif topic.startswith("orderbook."):
         cts, u, seq = _ms(d.get("cts")), _i(x.get("u")), _i(x.get("seq"))
         for side, key in (("bid", "b"), ("ask", "a")):
             out["bybit_book"] += [(ts, c, tv, cts, kind, u, seq, side, float(p), float(s)) for p, s in x.get(key, [])]

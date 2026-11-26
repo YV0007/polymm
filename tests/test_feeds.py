@@ -53,6 +53,8 @@ FRAMES = {
     ],
     "bybit": [
         '{"success":true,"op":"subscribe","conn_id":"x"}',
+        '{"topic":"orderbook.1.BTCUSDT","ts":1794594936270,"type":"snapshot","data":{"s":"BTCUSDT","b":[["68851.2","1.5"]],"a":[["68851.3","2.25"]],"u":7,"seq":499},"cts":1794594936268}',
+        '{"topic":"orderbook.1.BTCUSDT","ts":1794594939270,"type":"snapshot","data":{"s":"BTCUSDT","b":[["68851.2","1.5"]],"a":[["68851.3","2.25"]],"u":7,"seq":499},"cts":1794594936268}',
         '{"topic":"orderbook.50.BTCUSDT","type":"snapshot","ts":1794594936278,"cts":1794594936270,"data":{"s":"BTCUSDT","b":[["68851.2","1"]],"a":[["68851.3","2"]],"u":10,"seq":500}}',
         '{"topic":"orderbook.50.BTCUSDT","type":"delta","ts":1794594936298,"cts":1794594936290,"data":{"s":"BTCUSDT","b":[["68851.2","0"]],"a":[],"u":11,"seq":501}}',
         '{"topic":"publicTrade.BTCUSDT","ts":1794594936740,"type":"snapshot","data":[{"i":"t1","T":1794594936738,"p":"68886.2","v":"0.001","S":"Buy","L":"PlusTick","BT":false}]}',
@@ -92,7 +94,7 @@ FRAMES = {
 EXPECT = {  # rows per table from the frames above
     "binance_perp_bbo": 2, "binance_perp_trades": 1, "binance_perp_mark": 1, "binance_perp_liq": 1, "binance_depth": 5, "binance_depth_snapshot": 2,
     "coinbase_ticker": 1, "coinbase_l2": 3, "coinbase_heartbeat": 1, "okx_bbo": 1, "okx_trades": 1, "okx_liq": 1, "okx_funding": 1,
-    "bybit_book": 3, "bybit_trades": 1, "bybit_liq": 1, "bybit_ticker": 1, "hl_bbo": 1, "hl_trades": 1, "hl_book": 2, "hl_ctx": 1,
+    "bybit_book": 3, "bybit_bbo": 2, "bybit_trades": 1, "bybit_liq": 1, "bybit_ticker": 1, "hl_bbo": 1, "hl_trades": 1, "hl_book": 2, "hl_ctx": 1,
     "deribit_dvol": 1, "deribit_option_marks": 1, "deribit_option_trades": 1, "deribit_option_summary": 1,
     "poly_reference_price": 8, "poly_activity": 1, "feeds_reconnects": 1,
 }
@@ -118,6 +120,9 @@ def test_parsers_cover_every_table_and_read_every_frame():
         P.to_table(t, r)
     bbo = rows["binance_perp_bbo"][0]
     assert bbo[2] == 1794594974814 * 1_000_000 and bbo[5] == 68859.7 and bbo[8] == 0.338
+    bb = rows["bybit_bbo"][0]  # level-1 frame: one row = the top of book, (ts_venue, ts_match, bid, ask, bid_sz, ask_sz, u, seq)
+    assert bb[2:] == (1794594936270 * 10**6, 1794594936268 * 10**6, 68851.2, 68851.3, 1.5, 2.25, 7, 499)
+    assert rows["bybit_bbo"][1][8] == 7  # the 3 s re-snapshot repeats u: not a gap
     src = {r[2] for r in rows["poly_reference_price"]}
     assert src == {"chainlink", "twap60", "pyth", "rtds_chainlink"}
     assert rows["poly_activity"][0][13] == "0x7Cf8" and rows["poly_activity"][0][3] == 1794603200 * 10**9
@@ -159,6 +164,8 @@ def test_parse_day_round_trip_and_checks(tmp_path):
     assert c["gaps"]["binance_depth"] == {"msgs": 2, "gaps": 0}
     assert chk["feeds"]["binance_spot_depth"]["18"]["gaps"]["binance_depth"] == {"msgs": 2, "gaps": 1}  # 210 -> 212
     assert chk["feeds"]["bybit"]["18"]["gaps"]["bybit_book"]["gaps"] == 0
+    assert chk["feeds"]["bybit"]["18"]["gaps"]["bybit_bbo"] == {"msgs": 2, "seq_decreases": 0}
+    assert "bybit_bbo" in chk["feeds"]["bybit"]["18"]["staleness_ms"]
     assert chk["feeds"]["rtds"]["18"]["reconnects"] == 1
     assert "binance_perp_bbo" in c["staleness_ms"]
     md = (root / "checks" / "dt=2026-11-13" / "checks.md").read_text()
