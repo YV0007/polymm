@@ -1,6 +1,6 @@
 """A1–A4, B5: the per-day event table of the fair-value harness, as numpy arrays on the 100 ms receive clock.
 
-    events/tob (BTC 15m Up tokens)  BTC reference quote (C.BTC_SOURCE: perp or spot)  reports/fair/reference (strike K)
+    events/tob (BTC 15m Up tokens)  BTC reference quote (C.BTC_SOURCE: composite, perp or spot)  reports/fair/reference (strike K)
         ──► one row per 100 ms of the UTC day: what we knew at t, the gap feature, the eight targets, the masks
 
 The BTC reference series `lnB` (D-066): `perp` reads the Binance USDT-M futures bookTicker from
@@ -145,7 +145,46 @@ def btc_bins(root: Path, t0: int, t1: int) -> pl.DataFrame:
         return venue_bins(root, t0, t1, "binance_perp_bbo")
     if C.BTC_SOURCE == "spot":
         return spot_bins(root, t0, t1)
+    if C.BTC_SOURCE == "composite":  # D-070: the venues' increments combined, level anchored to the perp (composite.py)
+        from .composite import composite_bins
+        return composite_bins(root, t0, t1)
     raise ValueError(f"unknown BTC_SOURCE {C.BTC_SOURCE!r}")
+
+
+def ref_bins(root: Path, t0: int, t1: int) -> pl.DataFrame:
+    """The series the jump rows are selected on when C.jump_ref() is not the BTC source itself (same frame as `btc_bins`)."""
+    ref = C.jump_ref()
+    if ref == "perp":
+        return venue_bins(root, t0, t1, "binance_perp_bbo")
+    if ref == "composite":
+        from .composite import composite_bins
+        return composite_bins(root, t0, t1)
+    raise ValueError(f"unknown jump reference {ref!r}")
+
+
+def series_on_grid(sp: pl.DataFrame, grid_t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """A bin frame (t, ts, px, conn) as a log-price per grid row: last quote per bin carried forward up to SPOT_MAX_AGE_S,
+    NaN where there is none, it is too old, or the connection is in its warm-up. Returns (ln px, ok)."""
+    n = len(grid_t)
+    spos = place(grid_t, sp["t"].to_numpy())
+    spres = np.zeros(n, dtype=bool); spres[spos] = True
+    px_u, sts_u = np.full(n, np.nan), np.full(n, -1, dtype=np.int64)
+    px_u[spos], sts_u[spos] = sp["px"].to_numpy(), sp["ts"].to_numpy()
+    sl = ffill_idx(spres)
+    shas = sl >= 0
+    si = np.where(shas, sl, 0)
+    px, sts = px_u[si], sts_u[si]
+    age = (grid_t - sts) / NS
+    warm = warmup_mask(grid_t, spos, sp["conn"].to_numpy(), C.RECONNECT_WARMUP_S)
+    ok = shas & (px > 0) & (age <= C.SPOT_MAX_AGE_S) & ~warm
+    return np.where(ok, np.log(px), np.nan), ok
+
+
+def jump_flags(ln_ref: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The 1 s move in bp of the jump reference per grid row, and the jump flag |move| ≥ JUMP_ROW_BP (NaN moves never flag)."""
+    n = len(ln_ref)
+    move1 = np.full(n, np.nan); move1[SEC_STEPS:] = (ln_ref[SEC_STEPS:] - ln_ref[:-SEC_STEPS]) * BP
+    return move1, np.abs(move1) >= C.JUMP_ROW_BP
 
 
 # ---- array helpers --------------------------------------------------------------------------------------
@@ -252,7 +291,52 @@ def age_bands(lnB: np.ndarray, x: np.ndarray, s: np.ndarray, win: np.ndarray, sp
         out[f"u{k}"] = band(x, book_ok, e[k], e[k + 1], None)
     m0 = out["m0"]
     out["b0"] = m0 * np.minimum(np.abs(m0), BEND_C)  # NaN where m0 is NaN, 0 where it is 0; odd in m0 like m0 itself
+    # Test columns (2026-11-26, research/fv_perp_tests.md; not in the core set, no hash change: feature constants only).
+    # Why r0: the fresh BTC return unscaled, in bp. If the ridge gives it weight next to m0, the slope s_t misses state
+    # the data knows (a scale test of the conversion). Why m0t / m0a: m0 split by direction relative to the mid, toward
+    # 0.5 (the contract becomes less decided) or away; a symmetric feature cannot carry an asymmetric response.
+    e0, e1 = int(round(AGE_BAND_EDGES_S[0] / C.STEP_S)), int(round(AGE_BAND_EDGES_S[1] / C.STEP_S))
+    out["r0"] = band(lnB, spot_ok, e0, e1, None) * 1e4
+    toward = (m0 * x) < 0  # m0 > 0 pushes p up; with x > 0 (p > 0.5) that is away from 0.5
+    out["m0t"] = np.where(np.isfinite(m0), np.where(toward, m0, 0.0), np.nan)
+    out["m0a"] = np.where(np.isfinite(m0), np.where(toward, 0.0, m0), np.nan)
     return out
+
+
+def twap_slope(lnB: np.ndarray, K: np.ndarray, sigma: np.ndarray, tau_eff: np.ndarray, tau: np.ndarray,
+               secs_in: np.ndarray) -> np.ndarray:
+    """Slope of the TWAP-settled digital with respect to lnB_t (test, 2026-11-26), log-odds per unit log return.
+
+    Settlement is the mean of L Chainlink seconds ending D s before the label (D-049). At m = tau seconds before the
+    label, n_f = clip(m − D, 0, L) of them are still ahead and L − n_f are realised. A BTC move now reaches the mean
+    only through the n_f future seconds, and the realised ones shift the level the rest must average to:
+        d_adj = [(n_f/L) lnB_t + (1/L) Σ_realised ln P − ln K] / (σ√τ_eff),     s = (n_f/L) φ(d_adj) / (σ√τ_eff p(1−p)).
+    For m ≥ D + L nothing is realised, n_f = L, and this is slope_logodds. The realised seconds take the BTC reference at
+    the whole second as a proxy for Chainlink's value (the basis is a separate question, plan H1)."""
+    L, D = C.TWAP_LEN, C.TWAP_D
+    n = len(lnB)
+    first_tw = C.WINDOW_S - D - L + 1  # seconds-in-window of the first TWAP second (838 for D = 3, L = 60)
+    sec = np.floor(secs_in).astype(np.int64)
+    r = np.clip(sec - first_tw + 1, 0, L)  # realised TWAP seconds at this row
+    nf = L - r
+    # log price at each whole second (the grid starts on a whole second, so row i's second is i // SEC_STEPS)
+    lp_sec = lnB[::SEC_STEPS]
+    bad = ~np.isfinite(lp_sec)
+    cs = np.r_[0.0, np.cumsum(np.where(bad, 0.0, lp_sec))]
+    cb = np.r_[0, np.cumsum(bad)]
+    j = np.arange(n) // SEC_STEPS  # index of this row's second
+    j0 = j - (sec - first_tw)  # index of the window's first TWAP second
+    j0c = np.clip(j0, 0, len(lp_sec))
+    j1c = np.clip(j0 + r, 0, len(lp_sec))
+    real_sum = cs[j1c] - cs[j0c]
+    real_bad = (cb[j1c] - cb[j0c]) > 0
+    with np.errstate(invalid="ignore", divide="ignore"):
+        sv = sigma * np.sqrt(tau_eff)
+        d = ((nf / L) * lnB + real_sum / L - np.log(K)) / sv
+        p = np.clip(norm_cdf(d), C.P_CLIP, 1 - C.P_CLIP)
+        s = (nf / L) * np.exp(-0.5 * d * d) / math.sqrt(2 * math.pi) / (sv * p * (1 - p))
+    s = np.where((r > 0) & real_bad, np.nan, s)
+    return np.where(nf == 0, 0.0, s)
 
 
 # ---- the day table ---------------------------------------------------------------------------------------
@@ -285,20 +369,11 @@ def build_day(root: Path, day: str, tokens: pl.DataFrame, strikes: dict[int, flo
     pc = np.clip(mid, C.P_CLIP, 1 - C.P_CLIP)
     x = np.log(pc / (1 - pc))
 
-    # -- BTC reference (perp or spot, C.BTC_SOURCE): last mid per bin, carried forward up to SPOT_MAX_AGE_S --
-    sp = btc_bins(root, t_lo, t_hi)
-    spos = place(grid_t, sp["t"].to_numpy())
-    spres = np.zeros(n, dtype=bool); spres[spos] = True
-    px_u, sts_u = np.full(n, np.nan), np.full(n, -1, dtype=np.int64)
-    px_u[spos], sts_u[spos] = sp["px"].to_numpy(), sp["ts"].to_numpy()
-    sl = ffill_idx(spres)
-    shas = sl >= 0
-    si = np.where(shas, sl, 0)
-    px, sts = px_u[si], sts_u[si]
-    spot_age = (grid_t - sts) / NS
-    sp_warm = warmup_mask(grid_t, spos, sp["conn"].to_numpy(), C.RECONNECT_WARMUP_S)
-    spot_ok = shas & (px > 0) & (spot_age <= C.SPOT_MAX_AGE_S) & ~sp_warm
-    lnB = np.where(spot_ok, np.log(px), np.nan)
+    # -- BTC reference (C.BTC_SOURCE): last mid per bin, carried forward up to SPOT_MAX_AGE_S --
+    lnB, spot_ok = series_on_grid(btc_bins(root, t_lo, t_hi), grid_t)
+    # -- the jump reference (C.jump_ref()): the series the jump rows and jump days are selected on; "same" = lnB itself --
+    # Why: a block selected on the candidate's own series is a different row set per candidate (config.py, _JUMP_REF)
+    lnR = lnB if C.jump_ref() in ("same", C.BTC_SOURCE) else series_on_grid(ref_bins(root, t_lo, t_hi), grid_t)[0]
 
     # -- σ: trailing realized vol of 1 s returns, from the whole-second grid rows, known at t --
     sec_rows = np.arange(0, n, SEC_STEPS)
@@ -329,9 +404,12 @@ def build_day(root: Path, day: str, tokens: pl.DataFrame, strikes: dict[int, flo
     gv[kk:] = np.where(np.isfinite(g[kk:]), x[kk:] - x[:-kk], np.nan)
     g_alt["gu"], g_alt["gv"] = gu, gv
     g_alt.update(age_bands(lnB, x, s, win, spot_ok, book_ok, s_ok))  # design A: the gap by age of the increment
-    move1 = np.full(n, np.nan); move1[SEC_STEPS:] = (lnB[SEC_STEPS:] - lnB[:-SEC_STEPS]) * BP  # bp over the last 1 s
-    move2 = np.full(n, np.nan); move2[GAP_STEPS:] = (lnB[GAP_STEPS:] - lnB[:-GAP_STEPS]) * BP
-    jump = np.abs(move1) >= C.JUMP_ROW_BP
+    # TWAP-weighted twins w0 … w4 of m0 … m4 (test, 2026-11-26): the same bands scaled by twap_slope instead of s
+    s_tw = twap_slope(lnB, K, sigma, teff, tau, secs_in)
+    wb = age_bands(lnB, x, s_tw, win, spot_ok, book_ok, np.isfinite(s_tw) & (teff > 0))
+    g_alt.update({f"w{k}": wb[f"m{k}"] for k in range(len(AGE_BAND_EDGES_S) - 1)})
+    move1, jump = jump_flags(lnR)  # bp over the last 1 s of the jump reference: the jump rows and the move buckets
+    move2 = np.full(n, np.nan); move2[GAP_STEPS:] = (lnB[GAP_STEPS:] - lnB[:-GAP_STEPS]) * BP  # the fit-side quiet filter stays on lnB
 
     # -- targets: x at t + h minus x at t, same window, both known --
     H = len(C.HORIZON_STEPS)
@@ -374,18 +452,20 @@ def build_day(root: Path, day: str, tokens: pl.DataFrame, strikes: dict[int, flo
     out = {"t": grid_t, "win": win, "tau": tau, "x": x, "p": mid, "lnB": lnB, "sigma": sigma, "s": s, "K": K, "g": g, **g_alt,
            "move1_bp": move1, "jump": jump, "y": y, "yok": yok, "fit_ok": fit_ok, "score_ok": score_ok, "last_ok": last_ok,
            "w": w, "session": session, "tau_bucket": tau_b, "move_bucket": move_b, "book_ok": book_ok, "spot_ok": spot_ok}
+    if lnR is not lnB:
+        out["lnR"] = lnR  # the jump reference, so `day_summary` ranks the jump days on it too
     out = {k: (v[:, keep] if v.ndim == 2 else v[keep]) for k, v in out.items()}
-    for k in ("tau", "x", "p", "lnB", "sigma", "s", "K", "g", "move1_bp", "w", *g_alt):
+    for k in ("tau", "x", "p", "lnB", "sigma", "s", "K", "g", "move1_bp", "w", *g_alt, *(["lnR"] if "lnR" in out else [])):
         out[k] = out[k].astype(np.float32)
     return out
 
 
 def day_summary(d: dict[str, np.ndarray]) -> dict:
     """Coverage and scale numbers a reader checks before trusting a day (E19)."""
-    sec = d["lnB"][::SEC_STEPS]
+    sec = d.get("lnR", d["lnB"])[::SEC_STEPS]  # jump days are ranked on the jump reference (lnB unless --jump-ref differs)
     r = np.diff(sec) * BP
     r = r[np.isfinite(r)]
-    return {"rows": int(len(d["t"])), "btc_source": C.BTC_SOURCE, "book_ok": float(d["book_ok"].mean()), "spot_ok": float(d["spot_ok"].mean()),
+    return {"rows": int(len(d["t"])), "btc_source": C.BTC_SOURCE, "jump_ref": C.jump_ref(), "book_ok": float(d["book_ok"].mean()), "spot_ok": float(d["spot_ok"].mean()),
             "score_ok": float(d["score_ok"].mean()), "fit_ok": float(d["fit_ok"].mean()), "last_ok": float(d["last_ok"].mean()),
             "jump_rows": int((d["jump"] & d["score_ok"]).sum()), "moves_ge5bp_1s": int((np.abs(r) >= C.JUMP_DAY_BP).sum()),
             "rv_1s_bp": float(np.sqrt(np.mean(r * r))) if len(r) else float("nan"),

@@ -29,8 +29,17 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--root", default="data_vps")
     ap.add_argument("--ref", default="reports/fair/reference/markets_ref.parquet")
     ap.add_argument("--cache", default="reports/fv/cache")
-    ap.add_argument("--btc-source", default=C.BTC_SOURCE, choices=("perp", "spot"),
-                    help="the BTC reference series lnB is built from (D-066); part of the frozen contract, so the hash and the cache keys follow it")
+    ap.add_argument("--btc-source", default=C.BTC_SOURCE, choices=("perp", "spot", "composite"),
+                    help="the BTC reference series lnB is built from (D-066, D-070); part of the frozen contract, so the hash and the cache keys follow it")
+    ap.add_argument("--composite-weights", default=None, choices=("equal", "precision"), help="composite only: the weighting (D-070)")
+    ap.add_argument("--composite-venues", default=None, help="composite only: comma-separated feeds tables, the first is the level anchor")
+    ap.add_argument("--jump-ref", default=C.jump_ref(), choices=("same", "perp", "composite"),
+                    help="the series the jump rows and jump days are selected on (default: the composite, D-071, so a control on another "
+                         "source is scored on the same rows); \"same\" = the source itself; enters the hash as JUMP_REF when it differs "
+                         "from the source (research/fv_composite.md caveat 1)")
+    ap.add_argument("--edge-end", type=int, default=None,
+                    help=f"seconds before expiry kept out of the fit and scored as the `last` block (default EDGE_S[1] = {C.EDGE_S[1]}); "
+                         "a guard test (research/fv_guard120.md), not a contract change: EDGE_S is in the hash, so the cache keys follow it")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("build", "judge"):
         p = sub.add_parser(name)
@@ -42,14 +51,20 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("config")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    C.set_btc_source(a.btc_source)  # Why before anything else: config_hash() is read by the cache keys and run.json
+    # Why before anything else: config_hash() is read by the cache keys and run.json
+    C.set_btc_source(a.btc_source, a.composite_weights, tuple(a.composite_venues.split(",")) if a.composite_venues else None)
+    C.set_jump_ref(a.jump_ref)
+    if a.edge_end is not None:
+        # Why a module attribute and not a copy: data.py reads C.EDGE_S at build time, and frozen() reads globals(), so the
+        # one assignment moves the fit edge, the `last` block and the hash together; --edge-end 60 reproduces the default hash.
+        C.EDGE_S = (C.EDGE_S[0], a.edge_end)
     if a.cmd == "config":
         print(json.dumps({k: str(v) for k, v in C.frozen().items()}, indent=1)); print("hash", C.config_hash()); return
     from .judge import DayStore, leakage_tests, run_judge
     feats = a.feats.split(",")
     days = parse_days(a.days)
     store = DayStore(Path(a.root), Path(a.ref), Path(a.cache), feats)
-    logging.info("btc source %s, config hash %s", C.BTC_SOURCE, C.config_hash())
+    logging.info("btc source %s, jump ref %s, config hash %s", C.BTC_SOURCE, C.jump_ref(), C.config_hash())
     t0 = time.time()
     if a.cmd == "build":
         for d in days:

@@ -16,10 +16,20 @@ from polymm.fv import config as C
 TAB, ORDER = "Fair-value forecast", 10
 QUOTE_H = (0.25, 1.0)
 NOTES = {"gap": "research/fv_gap.md", "gap_split": "research/fv_gap_split.md", "bands": "research/fv_bands_reading.md",
-         "bands_bend": "research/fv_bend_reading.md", "perp_bands_bend": "research/fv_perp_reading.md", "spot_bands_bend_1114": "research/fv_perp_reading.md"}
-# Why the source decides the status (D-066): the perp is the harness's BTC series from 2026-11-25; a run on the spot is
-# kept on the ladder as the record it was, marked superseded, and never named as the best rung.
-CURRENT_SOURCE = "perp"
+         "bands_bend": "research/fv_bend_reading.md", "perp_bands_bend": "research/fv_perp_reading.md", "spot_bands_bend_1114": "research/fv_perp_reading.md",
+         "perp_base9": "research/fv_composite.md", "perp_base9_jc": "research/fv_composite.md", "comp_eq": "research/fv_composite.md", "comp_prec": "research/fv_composite.md", "comp_bnokx": "research/fv_composite.md"}
+# Why the source decides the status (D-066, D-071): the harness's BTC series is the frozen C.BTC_SOURCE (the perp from
+# 2026-11-25, the equal-weight composite from 2026-11-26); a run on another series is kept on the ladder as the record it
+# was, marked superseded with the decision that replaced it, and never named as the best rung.
+CURRENT_SOURCE = C.BTC_SOURCE
+CURRENT_DECISION = {"perp": "D-066", "composite": "D-071"}.get(CURRENT_SOURCE, "D-066")
+SUPERSEDED_BY = {"spot": "D-066", "perp": "D-071"}  # the decision that retired each older source
+
+
+def _tag(R: dict) -> str:
+    if R["current"]:
+        return ""
+    return f" (superseded by the {CURRENT_SOURCE} runs, {SUPERSEDED_BY.get(R['source'], CURRENT_DECISION)})"
 
 
 def _runs(root: Path) -> list[Path]:
@@ -86,7 +96,7 @@ def run_card(R: dict) -> dict:
         m = sum(xs) / len(xs)
         return m, ((sum((x - m) ** 2 for x in xs) / (len(xs) - 1)) ** 0.5 if len(xs) > 1 else None)
     beats_k = (k1.get("mean") or 0) > 0 and (k1.get("wins") or 0) >= (k1.get("sign_threshold") or 99)
-    verdict = (f"BTC from the Binance {R['source']}{'' if R['current'] else ' (superseded by the perp runs, D-066)'}: features [{feats}] beat the no-move forecast at 1 s by {z1.get('mean', 0):+.3f} ¢ RMS "
+    verdict = (f"BTC from the {'perp composite' if R['source'] == 'composite' else 'Binance ' + R['source']}{_tag(R)}: features [{feats}] beat the no-move forecast at 1 s by {z1.get('mean', 0):+.3f} ¢ RMS "
                f"({z1.get('wins')}/{z1.get('n')} folds, t = {z1.get('t', 0):.1f}) and "
                f"{'beat' if beats_k else 'lose to'} the Kalman benchmark by {abs(k1.get('mean') or 0):.3f} ¢ "
                f"({k1.get('wins')}/{k1.get('n')} folds won).")
@@ -110,7 +120,8 @@ def run_card(R: dict) -> dict:
                                                                     ("n", "folds", "int"), ("mean", "gain ¢", "signed3"), ("t", "t", "f1"), ("tier", "tier", "text")], acc,
                     note="Positive gain = the linear core has the smaller RMS cent error. Tiers: clearly t ≥ 3.6, marginal t ≥ 2.0.")]
     return {"id": f"fv-run-{R['name'].replace('_', '-')}", "tab": TAB, "order": ORDER + 1, "title": f"Harness run · {R['name']} · features [{feats}] · BTC {R['source']}",
-            "status": "current" if R["current"] else "superseded", "decision": "D-066" if R["current"] else "D-060", "as_of": R["as_of"], "period": R["period"], "verdict": verdict,
+            "status": "current" if R["current"] else "superseded",
+            "decision": CURRENT_DECISION if R["current"] else SUPERSEDED_BY.get(R["source"], "D-060"), "as_of": R["as_of"], "period": R["period"], "verdict": verdict,
             "source": NOTES.get(R["name"], f"reports/fv/{R['name']}/"), "kpis": kp, "charts": charts, "tables": tables}
 
 

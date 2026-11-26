@@ -130,7 +130,8 @@ def test_age_bands_sum_to_the_moves_on_a_synthetic_day():
     s = np.full(n, 1000.0); ok = np.ones(n, bool)
     win = np.where(np.arange(n) < 2500, 0, 900)
     b = D.age_bands(lnB, x, s, win, ok, ok, ok)
-    assert set(b) == {"m0", "m1", "m2", "m3", "m4", "u0", "u1", "b0"}  # b0 joined the bands in D-065
+    # b0 joined the bands in D-065; r0, m0a, m0t are the 2026-11-26 test columns (research/fv_perp_tests.md), kept, not in the core
+    assert set(b) >= {"m0", "m1", "m2", "m3", "m4", "u0", "u1", "b0"} and set(b) - {"m0", "m1", "m2", "m3", "m4", "u0", "u1", "b0"} <= {"r0", "m0a", "m0t"}, set(b)
     k5, k2 = int(round(5.0 / C.STEP_S)), int(round(2.0 / C.STEP_S))
     msum = b["m0"] + b["m1"] + b["m2"] + b["m3"] + b["m4"]
     exp5 = np.full(n, np.nan); exp5[k5:] = s[k5:] * (lnB[k5:] - lnB[:-k5])
@@ -207,18 +208,23 @@ def test_venue_bins_last_update_per_bin_and_ceil_rule(tmp_path):
 
 
 def test_btc_source_is_part_of_the_contract():
-    # Why: a run on another BTC series must not compare itself with an earlier one (E18, D-066)
-    h_perp = C.config_hash()
-    assert C.BTC_SOURCE == "perp" and C.frozen()["BTC_SOURCE"] == "perp"
+    # Why: a run on another BTC series must not compare itself with an earlier one (E18, D-066); the source is the
+    # equal-weight composite since D-071, with the perp and the spot as controls
+    h0 = C.config_hash()
+    src0 = C.BTC_SOURCE
+    assert src0 == "composite" and C.frozen()["BTC_SOURCE"] == "composite" and C.composite()["weights"] == "equal"
     try:
-        C.set_btc_source("spot")
-        assert C.config_hash() != h_perp
+        hs = set()
+        for s in ("perp", "spot"):
+            C.set_btc_source(s)
+            hs.add(C.config_hash())
+        assert len(hs) == 2 and h0 not in hs
         import pytest
         with pytest.raises(ValueError):
             C.set_btc_source("okx")
     finally:
-        C.set_btc_source("perp")
-    assert C.config_hash() == h_perp
+        C.set_btc_source(src0)
+    assert C.config_hash() == h0
 
 
 def test_stream_columns_cover_every_horizon():

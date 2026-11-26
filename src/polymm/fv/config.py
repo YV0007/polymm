@@ -29,8 +29,27 @@ SPOT_MAX_AGE_S = 2.0  # same for the BTC reference quote, perp or spot (S0: p50 
 # on another reference series is another contract and must not compare itself with an earlier one (E18, the hash).
 # "perp" = Binance USDT-M futures bookTicker (feeds/tables/binance_perp_bbo; co-leads price discovery, D-048);
 # "spot" = Binance spot bookTicker (spot/spot_quotes; the only series back to 11-07, follows the perp by ~25 ms).
-BTC_SOURCE = "perp"
-_BTC_SOURCES = ("perp", "spot")
+# "composite" = the equal-weight composite of the Binance, OKX and Bybit perps' 100 ms increments (D-070, composite.py):
+# the source since D-071 (2026-11-26); the perp is the control (`--btc-source perp`, scored on the same jump rows).
+BTC_SOURCE = "composite"
+_BTC_SOURCES = ("perp", "spot", "composite")
+# The composite's own settings. Why outside `frozen()` unless the source is the composite: adding a constant changes
+# every hash, and the perp and spot contracts (f3ac9ff9dd79, 7698048c702f) must keep theirs; under the composite the
+# settings enter the hash as COMPOSITE, so equal and precision weights, or two and three venues, are different contracts.
+# Why equal weights (D-071): the noise variances differ by 1.5–1.6× at most, so precision weights could cut the composite's
+# noise by ~4 % at best, and weights fitted on yesterday miss by about that; equal won 9/9 vs 8/9 days. To revisit (Daily plan).
+_COMPOSITE = {"venues": ("binance_perp_bbo", "okx_bbo", "bybit_book"), "weights": "equal", "stale_s": 0.7, "noise_floor": 0.02}
+_COMPOSITE_WEIGHTS = ("equal", "precision")
+# The series the jump rows (|1 s move| ≥ JUMP_ROW_BP) and the jump days (most 1 s moves ≥ JUMP_DAY_BP) are selected on.
+# Why separate from the BTC source (2026-11-26, research/fv_composite.md caveat 1): a block selected on the candidate's own
+# series is a different row set per candidate (the composite flags 2–6 % fewer rows than the perp, because less venue noise
+# crosses 1 bp), so jump-block errors of two sources were not comparable. "same" keeps the old behaviour and the old hashes;
+# a series name fixes the selection to that series for every source and enters the hash as JUMP_REF (with COMPOSITE when
+# it is the composite), so a run says which rows it was scored on. Only the selection moves: lnB and every feature stay
+# on the BTC source. A reference equal to the source is the same contract as "same" (same rows, same hash). Production
+# rule (D-071): the composite is the reference for every run, so a perp control is scored on the composite's jump rows.
+_JUMP_REF = "composite"
+_JUMP_REFS = ("same", "perp", "composite")
 RECONNECT_WARMUP_S = 2.0  # rows within 2 s after a connection change are catch-up frames (grid.py WARMUP_S)
 P_CLIP = 1e-3  # log-odds of 0 or 1 is infinite; the venue's own range is [0.001, 0.999]
 FIT_P_BAND = (0.05, 0.95)  # rows enter the FIT only with the mid inside this band; the judge scores every valid row
@@ -82,12 +101,36 @@ SIDE_WEIGHTING = "W3_horizon_huber"  # 1/σ_h² + one-step Huber, reported as "W
 
 
 
-def set_btc_source(source: str) -> None:
+def set_btc_source(source: str, weights: str | None = None, venues: tuple[str, ...] | None = None) -> None:
     """Switch the BTC reference series for this process (CLI `--btc-source`); the hash follows, so the cache keys,
-    `run.json` and the report all say which series produced them."""
+    `run.json` and the report all say which series produced them. `weights` / `venues` set the composite's contract."""
     if source not in _BTC_SOURCES:
         raise ValueError(f"btc_source must be one of {_BTC_SOURCES}, got {source!r}")
     globals()["BTC_SOURCE"] = source
+    if weights is not None:
+        if weights not in _COMPOSITE_WEIGHTS:
+            raise ValueError(f"composite weights must be one of {_COMPOSITE_WEIGHTS}, got {weights!r}")
+        _COMPOSITE["weights"] = weights
+    if venues is not None:
+        if len(venues) < 2:
+            raise ValueError("a composite needs at least two venues")
+        _COMPOSITE["venues"] = tuple(venues)
+
+
+def composite() -> dict:
+    """The composite's settings (venues in weight-anchor order: the first is the level anchor)."""
+    return dict(_COMPOSITE)
+
+
+def set_jump_ref(ref: str) -> None:
+    """Fix the series the jump rows and jump days are selected on (CLI `--jump-ref`); "same" = the BTC source itself."""
+    if ref not in _JUMP_REFS:
+        raise ValueError(f"jump_ref must be one of {_JUMP_REFS}, got {ref!r}")
+    globals()["_JUMP_REF"] = ref
+
+
+def jump_ref() -> str:
+    return _JUMP_REF
 
 
 def sign_threshold(n_days: int, alpha: float = SIGN_ALPHA) -> int:
@@ -101,7 +144,12 @@ def sign_threshold(n_days: int, alpha: float = SIGN_ALPHA) -> int:
 
 def frozen() -> dict:
     g = globals()
-    return {k: g[k] for k in sorted(g) if k.isupper() and not k.startswith("_")}
+    out = {k: g[k] for k in sorted(g) if k.isupper() and not k.startswith("_")}
+    if BTC_SOURCE == "composite" or _JUMP_REF == "composite":
+        out["COMPOSITE"] = {k: _COMPOSITE[k] for k in sorted(_COMPOSITE)}
+    if _JUMP_REF not in ("same", BTC_SOURCE):  # Why only then: a reference equal to the source changes nothing, so the hash
+        out["JUMP_REF"] = _JUMP_REF             # of comp_eq (d13e839382d7) is the production hash; perp/spot keep theirs under "same"
+    return out
 
 
 def config_hash() -> str:
