@@ -530,3 +530,79 @@ def test_s0_report_runs_on_the_fixture(tmp_path):
     text = md.read_text()
     assert "## Clean-window coverage" in text and "bn_perp" in text and (tmp_path / "s0" / "coverage.png").exists()
     assert (tmp_path / "s0" / "example_10s.png").exists()
+
+
+# ---- grid: the perp hour chunk by chunk (D-068) ------------------------------------------------
+
+
+def _perp_hour(root: Path, day: str, hour: str, n: int, seed: int = 0) -> None:
+    """A synthetic hour of perp best bid/ask: n updates ~1 s apart with jitter, a few null bids, written in small row groups."""
+    import numpy as np
+    import polars as pl
+    from polymm.feeds.grid import hour_start_ns
+
+    rng = np.random.default_rng(seed)
+    t0 = hour_start_ns(day, hour)
+    ts = t0 + np.sort(rng.integers(0, 3_600_000_000_000, n)).astype("int64")
+    bid = 90_000 + rng.normal(0, 5, n).round(1)
+    bid[rng.integers(0, n, 7)] = np.nan  # a few frames without a bid: the loaders drop them
+    df = pl.DataFrame({"ts_recv": ts, "conn_id": pl.Series(np.ones(n, dtype="int32")), "ts_venue": ts - 130_000_000, "ts_tx": ts - 140_000_000,
+                       "update_id": pl.Series(np.arange(n, dtype="int64") + 10), "bid": bid, "bid_qty": rng.uniform(1, 9, n),
+                       "ask": bid + 0.1, "ask_qty": rng.uniform(1, 9, n)})
+    out = root / "feeds" / "tables" / "binance_perp_bbo" / f"dt={day}" / f"hour={hour}"
+    out.mkdir(parents=True)
+    df.write_parquet(out / "part-binance_perp_bbo.parquet", row_group_size=700)
+
+
+def test_grid_perp_chunked_equals_whole_hour(tmp_path, monkeypatch):
+    import polars as pl
+    from polars.testing import assert_frame_equal
+    from polymm.feeds import grid as G
+
+    day, hour = "2026-11-25", "15"
+    _perp_hour(tmp_path, day, hour, 5_000)
+    monkeypatch.setattr(G, "CHUNK_ROWS", 700)  # several chunks, bins straddling chunk edges
+    t0 = G.hour_start_ns(day, hour)
+    whole = G.load_source(tmp_path, "bn_perp", day, hour)
+    raw, bins = G._perp_hour_chunked(tmp_path, day, hour, t0)
+    assert_frame_equal(raw, whole.select(G.RAW_COLS))
+    assert_frame_equal(bins, G._last_per_bin(whole, G.COLS, t0))
+    assert raw["ts_recv"].is_sorted() and bins.height > 0
+    # no file: the empty frames with the right schema
+    raw0, bins0 = G._perp_hour_chunked(tmp_path, day, "16", G.hour_start_ns(day, "16"))
+    assert raw0.height == 0 and bins0.height == 0 and list(bins0.columns) == ["t", *G.COLS]
+
+
+def test_grid_last_per_bin_is_order_free():
+    import polars as pl
+    from polars.testing import assert_frame_equal
+    from polymm.feeds import grid as G
+
+    t0 = G.hour_start_ns("2026-11-25", "15")
+    ts = t0 + pl.Series([30, 70, 100, 150, 1_030], dtype=pl.Int64) * 1_000_000  # ms → ns
+    df = pl.DataFrame({"ts_recv": ts, "ts_venue": ts, "bid": [1.0, 2.0, 3.0, 4.0, 5.0], "ask": [1.1, 2.1, 3.1, 4.1, 5.1],
+                       "bid_sz": [1.0] * 5, "ask_sz": [1.0] * 5, "seq": [1, 2, 3, 4, 5], "conn_id": pl.Series([1] * 5, dtype=pl.Int32)})
+    a = G._last_per_bin(df, G.COLS, t0)
+    assert a["t"].to_list() == [t0 + 100_000_000, t0 + 200_000_000, t0 + 1_100_000_000]  # ceil to the bin edge
+    assert a["bid"].to_list() == [3.0, 4.0, 5.0]  # the 100 ms update belongs to the 100 ms grid point, the 150 ms one to 200 ms
+    assert_frame_equal(a, G._last_per_bin(df.reverse(), G.COLS, t0))  # the input order does not matter
+
+
+def test_grid_cuts_silence_seq_reconnect():
+    import polars as pl
+    from polymm.feeds import grid as G
+
+    t0 = G.hour_start_ns("2026-11-25", "15")
+    NS = G.NS
+    ts = [t0 + i * NS for i in range(10)] + [t0 + 20 * NS, t0 + 21 * NS, t0 + 22 * NS]  # a 10 s silence after the 10th frame
+    seq = list(range(1, 11)) + [11, 5, 12]  # the sequence goes backwards once
+    df = pl.DataFrame({"ts_recv": pl.Series(ts, dtype=pl.Int64), "ts_venue": pl.Series([t - 100_000_000 for t in ts], dtype=pl.Int64),
+                       "seq": pl.Series(seq, dtype=pl.Int64), "conn_id": pl.Series([1] * len(ts), dtype=pl.Int32)})
+    cuts = G._cuts("bn_perp", df, [t0 + 15 * NS], t0)
+    sil = cuts.filter(pl.col("reason") == "silence").sort("t_cut").to_dicts()
+    assert sil[0]["t_cut"] == t0 + 9 * NS and sil[0]["t_resume"] == t0 + 20 * NS  # the 10 s gap
+    assert sil[1]["t_cut"] == t0 + 22 * NS and sil[1]["t_resume"] == t0 + G.HOUR_NS  # the hour's trailing silence
+    by = {r["reason"]: r for r in cuts.filter(pl.col("reason") != "silence").to_dicts()}
+    assert by["seq"]["t_cut"] == t0 + 20 * NS and by["seq"]["t_resume"] == t0 + 21 * NS
+    assert by["reconnect"]["t_cut"] == t0 + 15 * NS and by["reconnect"]["t_resume"] == t0 + 20 * NS + G.WARMUP_S * NS
+    assert cuts.height == 4
