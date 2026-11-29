@@ -425,7 +425,12 @@ VPS (Hetzner, fsn1)                                   Hetzner Object Storage  po
   twice. Partitions of raw/, events/, spot/ and feeds/ older than 3 days are deleted on the VPS once
   fully manifested (D-063: the laptop stopped pulling on 2026-11-23; reference/ and backfill/ stay).
 - **Analysis**: `pl.scan_parquet("s3://polymm-data-7k3q/feeds/tables/<table>/dt=2026-11-20/**")`
-  or fetch the days to the laptop first; the same paths on both sides. Jobs beyond the laptop
+  or fetch the days to the laptop first; the same paths on both sides. `polymm-feeds fetch` runs 64
+  downloads at a time, verifies each body (byte count, MD5 against the ETag for single-part objects)
+  and renames it into place atomically (D-072); it skips files already present at the listed size, so
+  a killed fetch is simply rerun. The parsed layers are ~2 500 objects of 6-9 KB per table per day,
+  so a fetch is bound by object count; the weekly refresh fetches an explicit allowlist of the tables
+  its steps read (D-073, `research/refresh_fetch.md`). Jobs beyond the laptop
   (8 GB: anything across days, or on the full book) go to a burst server rented by the hour
   (`ops/burst.sh`, D-043: CCX43 64 GB, €0.38/h, created in ~70 s, deletes itself after 8 h).
 - **Deploy**: `ops/deploy.sh polymm [restart|sync]` ships `git archive HEAD` (never the working

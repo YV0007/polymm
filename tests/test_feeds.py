@@ -613,3 +613,86 @@ def test_grid_cuts_silence_seq_reconnect():
     assert by["seq"]["t_cut"] == t0 + 20 * NS and by["seq"]["t_resume"] == t0 + 21 * NS
     assert by["reconnect"]["t_cut"] == t0 + 15 * NS and by["reconnect"]["t_resume"] == t0 + 20 * NS + G.WARMUP_S * NS
     assert cuts.height == 4
+
+
+class _FakeBody:
+    def __init__(self, data: bytes):
+        self.data = data
+
+    def iter_chunks(self, n):
+        for i in range(0, len(self.data), n):
+            yield self.data[i:i + n]
+
+
+class _FakeFetchS3:
+    """A bucket of key → bytes; ETag = md5 unless the object is marked multipart (a '-' in the tag)."""
+
+    def __init__(self, objs: dict[str, bytes], multipart: set[str] = frozenset(), bad_etag: set[str] = frozenset()):
+        self.objs, self.multipart, self.bad_etag = objs, set(multipart), set(bad_etag)
+        self.gets: list[str] = []
+        self.lists: list[str] = []
+
+    def etag(self, k: str) -> str:
+        import hashlib
+        if k in self.multipart:
+            return '"abc-3"'
+        if k in self.bad_etag:
+            return '"' + "0" * 32 + '"'
+        return '"' + hashlib.md5(self.objs[k]).hexdigest() + '"'
+
+    def get_paginator(self, name):
+        s3 = self
+
+        class _P:
+            def paginate(self, Bucket, Prefix):
+                s3.lists.append(Prefix)
+                yield {"Contents": [{"Key": k, "Size": len(v), "ETag": s3.etag(k)} for k, v in sorted(s3.objs.items()) if k.startswith(Prefix)]}
+        return _P()
+
+    def get_object(self, Bucket, Key):
+        self.gets.append(Key)
+        return {"Body": _FakeBody(self.objs[Key])}
+
+
+def test_fetch_parallel_skips_by_size_verifies_md5_and_cleans_parts(tmp_path, monkeypatch):
+    objs = {"events/tob/dt=2026-11-26/hour=00/a.parquet": b"A" * 3000, "events/tob/dt=2026-11-26/hour=00/b.parquet": b"B" * 5,
+            "events/tob/dt=2026-11-26/hour=01/c.parquet": b"C" * (3 << 20), "spot/spot_quotes/dt=2026-11-26/hour=00/d.parquet": b"D" * 7,
+            "events/health/dt=2026-11-26/hour=00/h.parquet": b"H"}
+    s3 = _FakeFetchS3(objs, multipart={"events/tob/dt=2026-11-26/hour=01/c.parquet"})
+    monkeypatch.setattr(U, "s3_client", lambda env, pool=8: (s3, "bkt"))
+    root = tmp_path / "data"
+    d = root / "events" / "tob" / "dt=2026-11-26" / "hour=00"
+    d.mkdir(parents=True)
+    (d / "a.parquet").write_bytes(b"A" * 3000)  # already there at the right size: skipped
+    (d / "b.parquet").write_bytes(b"xx")  # truncated copy: fetched again
+    (d / "b.parquet.part").write_bytes(b"left over")  # interrupted run
+    (d / "zz.parquet.part.k3Hd9Qwe").write_bytes(b"boto temp")
+    # a nested prefix is listed once; health is not among the prefixes and stays out
+    st = U.run_fetch(root, "env", ["events/tob/", "events/tob/dt=2026-11-26/", "spot/"], workers=4)
+    assert s3.lists == ["spot/", "events/tob/"]
+    assert st["listed"] == 4 and st["skipped"] == 1 and st["files"] == 3 and st["failed"] == 0
+    assert st["bytes"] == 5 + (3 << 20) + 7 and st["md5_checked"] == 2 and st["parts_removed"] == 2
+    assert (d / "b.parquet").read_bytes() == b"B" * 5 and not (d / "b.parquet.part").exists() and not (d / "zz.parquet.part.k3Hd9Qwe").exists()
+    assert (root / "spot/spot_quotes/dt=2026-11-26/hour=00/d.parquet").read_bytes() == b"D" * 7
+    assert not (root / "events" / "health").exists()
+    assert sorted(s3.gets) == sorted(k for k in objs if not k.startswith("events/health") and not k.endswith("a.parquet"))
+    # idempotent: a second run downloads nothing
+    st2 = U.run_fetch(root, "env", ["events/tob/", "spot/"], workers=4)
+    assert st2["files"] == 0 and st2["skipped"] == 4
+    # dry run reports without touching the disk
+    (root / "spot/spot_quotes/dt=2026-11-26/hour=00/d.parquet").unlink()
+    st3 = U.run_fetch(root, "env", ["spot/"], dry=True)
+    assert st3["files"] == 1 and not (root / "spot/spot_quotes/dt=2026-11-26/hour=00/d.parquet").exists()
+
+
+def test_fetch_refuses_a_body_that_does_not_match_the_etag(tmp_path, monkeypatch):
+    objs = {"reports/x.parquet": b"fine", "reports/y.parquet": b"corrupt in flight"}
+    s3 = _FakeFetchS3(objs, bad_etag={"reports/y.parquet"})
+    monkeypatch.setattr(U, "s3_client", lambda env, pool=8: (s3, "bkt"))
+    monkeypatch.setattr(U.time, "sleep", lambda s: None)
+    import pytest
+    with pytest.raises(RuntimeError, match="1 objects failed"):
+        U.run_fetch(tmp_path, "env", ["reports/"], workers=2)
+    assert (tmp_path / "reports" / "x.parquet").read_bytes() == b"fine"
+    assert not (tmp_path / "reports" / "y.parquet").exists() and not (tmp_path / "reports" / "y.parquet.part").exists()
+    assert s3.gets.count("reports/y.parquet") == 3  # three attempts, then given up

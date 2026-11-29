@@ -12,6 +12,11 @@ feeds layer and, since the laptop stopped pulling (D-063), for raw/events/spot t
 reports/ on the burst server, D-063): every file under a prefix that the bucket lacks.
 Why boto3 and not rsync/rclone: one client, in the repo, also used by `fetch`; multipart
 and retries come with it.
+`fetch` (D-072) is the laptop's and the burst server's way back: it lists the prefixes once, skips what
+is already here at the listed size, and downloads the rest 64 objects at a time, each one streamed into
+a `.part` file, checked against the listing (byte count) and the ETag (MD5, single-part objects) and
+renamed into place; the parsed layers are ~2 500 small objects per table per day, so the fetch is
+bound by round trips and the pool, not by bytes (research/refresh_fetch.md).
 """
 from __future__ import annotations
 
@@ -20,8 +25,10 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -34,7 +41,9 @@ DEFAULT_LAYERS = ("raw", "events", "spot", "reference", "backfill", "feeds")
 CLOSE_GRACE_S = 300  # an hour is closed this long after it ended (last flush + rotation)
 
 
-def s3_client(env_path: str = "~/.config/polymm/s3.env"):
+def s3_client(env_path: str = "~/.config/polymm/s3.env", pool: int = 8):
+    """Why `pool`: botocore keeps one connection pool per client; a fetch with N workers needs N connections or the
+    workers queue on the pool (urllib3 warns "connection pool is full") and the parallelism is lost."""
     import boto3
     from botocore.config import Config
 
@@ -44,7 +53,7 @@ def s3_client(env_path: str = "~/.config/polymm/s3.env"):
         raise SystemExit(f"{env_path}: missing {missing}")
     c = boto3.client("s3", endpoint_url=env["S3_ENDPOINT"], region_name=env["S3_REGION"],
                      aws_access_key_id=env["AWS_ACCESS_KEY_ID"], aws_secret_access_key=env["AWS_SECRET_ACCESS_KEY"],
-                     config=Config(retries={"max_attempts": 5, "mode": "standard"}, max_pool_connections=8))
+                     config=Config(retries={"max_attempts": 5, "mode": "standard"}, max_pool_connections=pool))
     return c, env["S3_BUCKET"]
 
 
@@ -214,28 +223,154 @@ def prune(root: Path, keep_days: int, layers=("feeds",)) -> int:
     return n
 
 
-def run_fetch(root: Path, env_path: str, prefixes: list[str], dry: bool = False) -> dict:
-    """Download every object under the prefixes that is missing locally (or differs in size)."""
-    client, bucket = s3_client(env_path)
-    stats = {"files": 0, "bytes": 0}
+FETCH_WORKERS = 64  # in-flight downloads; the knee of the laptop benchmark of 2026-11-27 (research/refresh_fetch.md §3)
+_PART_RE = re.compile(r"\.part(\.[A-Za-z0-9_-]{1,16})?$")  # our .part names and boto3's .part.<random> temp names
+
+
+def _dedupe_prefixes(prefixes: list[str]) -> list[str]:
+    """Drop a prefix that sits under another one given (`events/` and `events/tob/`): it would be listed twice."""
+    out: list[str] = []
+    for p in sorted(set(prefixes), key=len):
+        if not any(p.startswith(q) for q in out):
+            out.append(p)
+    return out
+
+
+def list_objects(client, bucket: str, prefixes: list[str]) -> list[tuple[str, int, str]]:
+    """(key, size, etag) of every object under the prefixes, each key once. One LIST call per 1000 keys."""
+    seen: set[str] = set()
+    out: list[tuple[str, int, str]] = []
     pag = client.get_paginator("list_objects_v2")
-    for prefix in prefixes:
+    for prefix in _dedupe_prefixes(prefixes):
         for page in pag.paginate(Bucket=bucket, Prefix=prefix):
             for o in page.get("Contents", []):
-                key, size = o["Key"], o["Size"]
-                dst = root / key
-                if dst.exists() and dst.stat().st_size == size:
+                k = o["Key"]
+                if k.endswith("/") or k in seen:
                     continue
-                if dry:
-                    log.info("would fetch %s (%d B)", key, size)
-                else:
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    tmp = dst.with_name(dst.name + ".part")
-                    client.download_file(bucket, key, str(tmp), Config=transfer_config())
-                    os.replace(tmp, dst)
+                seen.add(k)
+                out.append((k, o["Size"], o.get("ETag", "").strip('"')))
+    return out
+
+
+def remove_part_files(root: Path, prefixes: list[str]) -> int:
+    """Delete leftovers of interrupted downloads under root/<prefix>: `x.part` (ours) and `x.part.XXXXXXXX` (boto3's).
+    Why: a killed run (2026-11-27 morning) leaves them behind; they are never a valid data file and the size
+    check below never looks at them, so they would only sit there and grow the disk."""
+    n = 0
+    for prefix in _dedupe_prefixes(prefixes):
+        base = root / prefix
+        if not base.is_dir():
+            continue
+        for p in base.rglob("*"):
+            if p.is_file() and _PART_RE.search(p.name):
+                p.unlink()
+                n += 1
+    return n
+
+
+def download_object(client, bucket: str, key: str, size: int, etag: str, dst: Path, attempts: int = 3) -> bool:
+    """One object → dst, atomically: streamed into dst.part, checked, then renamed. Returns True if the MD5 was checked.
+
+    Why get_object and not download_file: boto3's transfer manager first HEADs the object (we already know the size
+    from the listing) and spawns its own threads; one GET per object is the whole cost, and this is the loop the
+    worker pool runs. Why the MD5: a single-part upload's ETag is the MD5 of the content (checked on the bucket,
+    2026-11-27: every small file matched), so a bit flip or a truncated body is caught before the rename; a multipart
+    ETag (has a '-') cannot be recomputed without the part size, so those objects are checked by size only.
+    Why the retries: botocore retries a failed request, not a body that breaks off mid-stream."""
+    tmp = dst.with_name(dst.name + ".part")
+    for i in range(attempts):
+        try:
+            r = client.get_object(Bucket=bucket, Key=key)
+            h = hashlib.md5() if etag and "-" not in etag and len(etag) == 32 else None
+            n = 0
+            with open(tmp, "wb") as f:
+                for chunk in r["Body"].iter_chunks(1 << 20):
+                    f.write(chunk)
+                    n += len(chunk)
+                    if h is not None:
+                        h.update(chunk)
+            if n != size:
+                raise OSError(f"{key}: body {n} B, listing says {size} B")
+            if h is not None and h.hexdigest() != etag:
+                raise OSError(f"{key}: md5 {h.hexdigest()} != etag {etag}")
+            os.replace(tmp, dst)
+            return h is not None
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            if i == attempts - 1:
+                raise
+            time.sleep(0.5 * 2 ** i)
+    return False  # unreachable
+
+
+def run_fetch(root: Path, env_path: str, prefixes: list[str], dry: bool = False, workers: int = FETCH_WORKERS) -> dict:
+    """Download every object under the prefixes that is missing locally or has another size, `workers` at a time.
+
+    Why a worker pool: a fetch is one HTTPS round trip per object, ~200 ms from the laptop and ~150 ms even from the
+    bucket's own datacenter, while the parsed layers are ~2 500 objects of 6-9 KB per table per day; serial, the
+    morning run of 2026-11-27 moved 4.8 objects/s whatever their size, so the time is set by the object count and
+    many requests in flight cut it by about the number of workers (research/refresh_fetch.md has the measurements).
+    Why skip by size and not by hash: the partitions in the bucket are written once (an hour is uploaded after it
+    closed, D-042) and reports/ files are pushed by size as well (run_push), so an equal size means the same object;
+    hashing 30 GB of local files every run would cost more than the fetch. A wrong size is a truncated file and is
+    fetched again. Why one listing per prefix up front: the skip decision is a local stat, so listing everything
+    first costs ~1 s per 1 000 objects and lets the pool start at full width.
+    """
+    client, bucket = s3_client(env_path, pool=max(8, workers))
+    t0 = time.perf_counter()
+    objs = list_objects(client, bucket, prefixes)
+    t_list = time.perf_counter() - t0
+    todo = []
+    stats = {"listed": len(objs), "files": 0, "bytes": 0, "skipped": 0, "skipped_bytes": 0, "md5_checked": 0, "parts_removed": 0,
+             "failed": 0, "workers": workers}
+    for key, size, etag in objs:
+        dst = root / key
+        if dst.exists() and dst.stat().st_size == size:
+            stats["skipped"] += 1
+            stats["skipped_bytes"] += size
+            continue
+        todo.append((key, size, etag, dst))
+    if dry:
+        for key, size, _, _ in todo:
+            log.info("would fetch %s (%d B)", key, size)
+        stats["files"] = len(todo)
+        stats["bytes"] = sum(s for _, s, _, _ in todo)
+        log.info("fetch dry run: %s", stats)
+        return stats
+    stats["parts_removed"] = remove_part_files(root, prefixes)
+    for d in {dst.parent for _, _, _, dst in todo}:
+        d.mkdir(parents=True, exist_ok=True)
+    log.info("fetch: %d objects listed in %.1f s, %d to download (%.1f MB), %d workers", len(objs), t_list, len(todo),
+             sum(s for _, s, _, _ in todo) / 1e6, workers)
+    failures: list[str] = []
+    t1 = time.perf_counter()
+    last_log = t1
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {ex.submit(download_object, client, bucket, key, size, etag, dst): (key, size) for key, size, etag, dst in todo}
+        for fut in as_completed(futs):
+            key, size = futs[fut]
+            try:
+                if fut.result():
+                    stats["md5_checked"] += 1
                 stats["files"] += 1
                 stats["bytes"] += size
+            except Exception as e:  # keep going: one bad object must not stop the other 300 000
+                stats["failed"] += 1
+                failures.append(key)
+                log.error("fetch %s failed: %r", key, e)
+            now = time.perf_counter()
+            if now - last_log >= 30:
+                el = now - t1
+                log.info("fetch: %d/%d files, %.1f MB, %.1f files/s, %.2f MB/s", stats["files"], len(todo), stats["bytes"] / 1e6,
+                         stats["files"] / el, stats["bytes"] / 1e6 / el)
+                last_log = now
+    el = time.perf_counter() - t1
+    stats["seconds"] = round(time.perf_counter() - t0, 1)
+    stats["files_per_s"] = round(stats["files"] / el, 1) if el > 0 else None
+    stats["mb_per_s"] = round(stats["bytes"] / 1e6 / el, 2) if el > 0 else None
     log.info("fetch done: %s", stats)
+    if failures:
+        raise RuntimeError(f"fetch: {len(failures)} objects failed (first: {failures[:5]})")
     return stats
 
 

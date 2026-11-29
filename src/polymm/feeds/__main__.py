@@ -10,7 +10,7 @@
   polymm-feeds s4      --days D1,D2,D3 [--out research/s4]   static composite: lags, noise, weights, walk-forward vs Chainlink (D-051)
   polymm-feeds s5      --days D1,D2,D3 [--out research/s5] [--sim-days D2,D3]   nowcast in contract units, κ(h) vs the book, simulator rerun (D-052)
   polymm-feeds upload  [--root data] [--layers ...] [--prune-days N] [--dry]
-  polymm-feeds fetch   --prefix feeds/tables/binance_perp_bbo/dt=2026-11-20 [--prefix ...] [--root data]
+  polymm-feeds fetch   --prefix feeds/tables/binance_perp_bbo/dt=2026-11-20 [--prefix ...] [--root data] [--workers N]
   polymm-feeds calendar [--from D --to D]
 Why its own entry point: `polymm.cli` is the Polymarket recorder's; this pipeline deploys,
 restarts and fails on its own.
@@ -24,6 +24,7 @@ from datetime import date
 from pathlib import Path
 
 from ..config import load_config
+from .upload import FETCH_WORKERS  # Why here: the --workers help text needs the default when the parser is built
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -70,9 +71,10 @@ def main(argv: list[str] | None = None) -> None:
     u.add_argument("--prune-days", type=int, default=None, help="delete uploaded partitions older than N days (of --prune-layers)")
     u.add_argument("--prune-layers", default="feeds", help="comma list of layers --prune-days applies to; default feeds")
     u.add_argument("--dry", action="store_true")
-    f = sub.add_parser("fetch")
+    f = sub.add_parser("fetch", help="download every object under the prefixes that is missing locally or differs in size")
     f.add_argument("--prefix", action="append", required=True)
     f.add_argument("--root", default=None)
+    f.add_argument("--workers", type=int, default=None, help=f"downloads in flight (default {FETCH_WORKERS}); the fetch is bound by round trips, not bytes")
     f.add_argument("--dry", action="store_true")
     pu = sub.add_parser("push", help="upload every file under root/<prefix> the bucket lacks (by size)")
     pu.add_argument("--prefix", action="append", required=True)
@@ -158,7 +160,7 @@ def main(argv: list[str] | None = None) -> None:
     elif a.cmd == "fetch":
         from .upload import run_fetch
 
-        print(run_fetch(Path(a.root) if a.root else data, a.s3_env, a.prefix, a.dry))
+        print(run_fetch(Path(a.root) if a.root else data, a.s3_env, a.prefix, a.dry, workers=a.workers or FETCH_WORKERS))
     elif a.cmd == "push":
         from .upload import run_push
 

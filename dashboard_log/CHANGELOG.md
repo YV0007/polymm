@@ -3,6 +3,77 @@
 Written by `polymm dashboard` (src/polymm/dashboard_log.py); one entry per build that changed something, newest first.
 Every build is committed as `dashboard_log/dashboard_data.json`; to see an old one: `git log --oneline -- dashboard_log/dashboard_data.json`, then `ops/dashboard_at.sh <rev>`.
 
+## 2026-11-27T16:32:36Z · data through 2026-11-23 · code b2cab24
+
+- New decision D-067 (2026-11-26): Copy-trading the predict.fun wallet `predictingfuture` (0x37ad…20ae): not with money; paper-copy forward if pursued
+- New decision D-068 (2026-11-26): The 100 ms grid never holds a full hour of the perp: chunked reduction, single-column clean-window pass
+- New decision D-069 (2026-11-26): Bybit's 10 ms level-1 book is recorded as `bybit_bbo`, beside the 20 ms level-50 book and the 100 ms ticker
+- New decision D-070 (2026-11-26): The precision-weighted perp composite is a third BTC source of the harness; judged against the perp it cuts the cent error 1.7 % on 9 of 9 days; equal weights; not promoted yet
+- New decision D-071 (2026-11-26): The equal-weight perp composite is the harness BTC source; the perp becomes the control; jump rows fixed on the composite; the weighting is to be revisited
+- New decision D-072 (2026-11-27): `polymm-feeds fetch` downloads 64 objects at a time, verifies each body against its ETag and renames atomically; 62× faster on the laptop, identical bytes
+- New decision D-073 (2026-11-27): The refresh fetches an explicit allowlist: every prefix has a reader in the pipeline, found by reading the code; checks-only tables are opt-in (`WITH_CHECKS=1`)
+- New decision D-074 (2026-11-27): The refresh stays on the legacy spot fair value for now; moving it to the composite harness is a seven-step plan, of which the adapter-free pieces are in place; `bybit_bbo` reaches the composite builder, an absent venue is dropped loudly, never cached
+- Feature ladder: every harness run against the benchmarks · runs judged: 7 → 17
+- Feature ladder: every harness run against the benchmarks · best vs Kalman, 1 s: 0.01133 → 0.024
+- Feature ladder: every harness run against the benchmarks · Kalman vs no-move, 1 s: 0.09394 → 0.1053
+- Feature ladder: every harness run against the benchmarks: rerun on 2026-11-26 — 17 judged runs (4 on the Binance composite, the BTC source since D-066); the best against the Kalman benchmark at 1 s is 'guard_e120' at +0.024 ¢ — ahead of it. The Kalman itself beats no-move by +0.105 ¢ at 1 s on those days.
+- New result · Fair-value forecast · Harness run · comp_bnokx · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC composite: BTC from the perp composite: features [m0, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.117 ¢ RMS (9/9 folds, t = 29.5) and beat the Kalman benchmark by 0.015 ¢ (8/9 folds won).
+- New result · Fair-value forecast · Harness run · comp_eq · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC composite: BTC from the perp composite: features [m0, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.129 ¢ RMS (9/9 folds, t = 34.3) and beat the Kalman benchmark by 0.020 ¢ (9/9 folds won).
+- New result · Fair-value forecast · Harness run · comp_prec · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC composite: BTC from the perp composite: features [m0, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.126 ¢ RMS (9/9 folds, t = 32.5) and beat the Kalman benchmark by 0.019 ¢ (9/9 folds won).
+- New result · Fair-value forecast · Harness run · guard_e120 · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC composite: BTC from the perp composite: features [m0, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.129 ¢ RMS (9/9 folds, t = 31.1) and beat the Kalman benchmark by 0.024 ¢ (9/9 folds won).
+- Harness run · perp_bands_bend · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC perp: status current → superseded
+- New result · Fair-value forecast · Harness run · perp_base · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC perp: BTC from the Binance perp (superseded by the composite runs, D-071): features [m0, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.107 ¢ RMS (8/8 folds, t = 27.8) and beat the Kalman benchmark by 0.011 ¢ (8/8 folds won).
+- New result · Fair-value forecast · Harness run · perp_base9 · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC perp: BTC from the Binance perp (superseded by the composite runs, D-071): features [m0, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.105 ¢ RMS (9/9 folds, t = 27.3) and beat the Kalman benchmark by 0.011 ¢ (9/9 folds won).
+- New result · Fair-value forecast · Harness run · perp_base9_jc · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC perp: BTC from the Binance perp (superseded by the composite runs, D-071): features [m0, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.105 ¢ RMS (9/9 folds, t = 27.3) and beat the Kalman benchmark by 0.011 ¢ (9/9 folds won).
+- New result · Fair-value forecast · Harness run · perp_t1_scale · features [m0, m1, m2, m3, m4, u0, u1, b0, r0] · BTC perp: BTC from the Binance perp (superseded by the composite runs, D-071): features [m0, m1, m2, m3, m4, u0, u1, b0, r0] beat the no-move forecast at 1 s by +0.107 ¢ RMS (8/8 folds, t = 27.7) and beat the Kalman benchmark by 0.011 ¢ (8/8 folds won).
+- New result · Fair-value forecast · Harness run · perp_t2_twap · features [w0, w1, w2, w3, w4, u0, u1, b0] · BTC perp: BTC from the Binance perp (superseded by the composite runs, D-071): features [w0, w1, w2, w3, w4, u0, u1, b0] beat the no-move forecast at 1 s by +0.107 ¢ RMS (8/8 folds, t = 27.8) and beat the Kalman benchmark by 0.011 ¢ (8/8 folds won).
+- New result · Fair-value forecast · Harness run · perp_t3_dir · features [m0t, m0a, m1, m2, m3, m4, u0, u1, b0] · BTC perp: BTC from the Binance perp (superseded by the composite runs, D-071): features [m0t, m0a, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.107 ¢ RMS (8/8 folds, t = 27.9) and beat the Kalman benchmark by 0.011 ¢ (8/8 folds won).
+- New result · Fair-value forecast · Book response to a BTC jump: composite vs single venues: After a ≥ 1 bp jump the book is half-way at 264 ms on the perp and 281 ms on the composite, 90 % done at 1 s on both: the delay is the book's own, not venue noise. The composite raises the final response from 1.79 to 1.98 ¢/bp with 18 % fewer events. 100 ms after we see a jump, 1.57 ¢ per bp is still to come.
+- tests_passed: 204 → 217
+- tests_failed: 1 → 0
+- cards_current: 5 → 9
+- cards_total: 11 → 22
+- checks_failing: 9 → 8
+- Check now passing: test suite (217 passed, 1 skipped, 19 warnings in 75.48s (0:01:15))
+
+## 2026-11-25T18:12:06Z · data through 2026-11-23 · code 34aff2b
+
+- Data through 2026-11-21 → 2026-11-23.
+- New decision D-062 (2026-11-23): Judge weighting: W2 (horizon weights, squared loss) becomes the scored model; W3 (Huber) is carried as the side model
+- New decision D-063 (2026-11-23): The bucket is the only store; the laptop stops pulling and keeps the small parsed layers; the refresh runs weekly on a burst server; the VPS prunes itself
+- New decision D-064 (2026-11-23): Rung 3 quoted off the core linear W2 forecast: no better than its own fair value; the Stoikov adjustment, a worse forecast of the mid, is worth ≈ 0.84 USD per window
+- New decision D-065 (2026-11-24): Size term $b_0 = m_0 \min(|m_0|, c)$ joins the age bands: the response is concave in move size, the term is negative on 13 of 13 folds
+- New decision D-066 (2026-11-25): The Binance perp is the BTC source of the fair-value harness and its stream; the spot runs are superseded
+- Feature ladder: every harness run against the benchmarks · runs judged: 2 → 7
+- Feature ladder: every harness run against the benchmarks · best vs Kalman, 1 s: -0.03528 → 0.01133
+- Feature ladder: every harness run against the benchmarks · Kalman vs no-move, 1 s: 0.06566 → 0.09394
+- Feature ladder: every harness run against the benchmarks: rerun on 2026-11-25 — 7 judged runs (1 on the Binance perp, the BTC source since D-066); the best against the Kalman benchmark at 1 s is 'perp_bands_bend' at +0.011 ¢ — ahead of it. The Kalman itself beats no-move by +0.094 ¢ at 1 s on those days.
+- New result · Fair-value forecast · Harness run · bands · features [m0, m1, m2, m3, m4, u0, u1] · BTC spot: BTC from the Binance spot (superseded by the perp runs, D-066): features [m0, m1, m2, m3, m4, u0, u1] beat the no-move forecast at 1 s by +0.075 ¢ RMS (13/13 folds, t = 18.7) and beat the Kalman benchmark by 0.009 ¢ (11/13 folds won).
+- New result · Fair-value forecast · Harness run · bands_bend · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC spot: BTC from the Binance spot (superseded by the perp runs, D-066): features [m0, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.079 ¢ RMS (13/13 folds, t = 19.5) and beat the Kalman benchmark by 0.012 ¢ (13/13 folds won).
+- New result · Fair-value forecast · Harness run · bands_w3 · features [m0, m1, m2, m3, m4, u0, u1] · BTC spot: BTC from the Binance spot (superseded by the perp runs, D-066): features [m0, m1, m2, m3, m4, u0, u1] beat the no-move forecast at 1 s by +0.074 ¢ RMS (13/13 folds, t = 19.5) and beat the Kalman benchmark by 0.008 ¢ (11/13 folds won).
+- Harness run · gap · features [g] · BTC spot: status current → superseded
+- Harness run · gap · features [g] · BTC spot · vs no-move, 0.25 s: 0.005878 → 0.00878
+- Harness run · gap · features [g] · BTC spot · vs no-move, 1 s: 0.01891 → 0.02228
+- Harness run · gap · features [g] · BTC spot · vs Kalman, 0.25 s: -0.02773 → -0.02483
+- Harness run · gap · features [g] · BTC spot · vs Kalman, 1 s: -0.04675 → -0.04338
+- Harness run · gap · features [g] · BTC spot · plateau β(g): 0.1068 → 0.1096
+- Harness run · gap · features [g] · BTC spot: rerun on 2026-11-23 — BTC from the Binance spot (superseded by the perp runs, D-066): features [g] beat the no-move forecast at 1 s by +0.022 ¢ RMS (11/11 folds, t = 6.5) and lose to the Kalman benchmark by 0.043 ¢ (1/11 folds won).
+- Harness run · gap_split · features [gu, gv] · BTC spot: status current → superseded
+- New result · Fair-value forecast · Harness run · perp_bands_bend · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC perp: BTC from the Binance perp: features [m0, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.105 ¢ RMS (9/9 folds, t = 27.3) and beat the Kalman benchmark by 0.011 ¢ (9/9 folds won).
+- New result · Fair-value forecast · Harness run · spot_bands_bend_1114 · features [m0, m1, m2, m3, m4, u0, u1, b0] · BTC spot: BTC from the Binance spot (superseded by the perp runs, D-066): features [m0, m1, m2, m3, m4, u0, u1, b0] beat the no-move forecast at 1 s by +0.082 ¢ RMS (9/9 folds, t = 27.4) and beat the Kalman benchmark by 0.014 ¢ (9/9 folds won).
+- fair_skill30_15m: 0.01016 → 0.009772
+- fair_skill30_15m_se: 0.000772 → 0.000699
+- stoikov_skill30_15m: 0.007754 → 0.007572
+- fair_brier_15m: 0.1457 → 0.1466
+- mid_brier_15m: 0.1457 → 0.1467
+- tests_passed: 201 → 204
+- tests_failed: 0 → 1
+- cards_current: 6 → 5
+- cards_total: 6 → 11
+- checks_failing: 7 → 9
+- Check now FAILING: reward configuration snapshot is from the last 2 days (2026-11-21)
+- Check now FAILING: test suite (1 failed, 204 passed, 1 skipped, 19 warnings in 69.57s (0:01:09))
+
 ## 2026-11-21T20:50:11Z · data through 2026-11-21 · code 2805050
 
 - rewards_live_markets: 8,153 → 7,909

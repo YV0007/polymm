@@ -1,0 +1,5 @@
+base,other,part,events,hours,plateau_5s_cents_per_bp,plateau_se,pre_500ms,frac_100ms,frac_300ms,frac_500ms,frac_1s,t50_ms,t80_ms
+composite,perp,matched,67504,251,1.952,0.059,-0.053,0.195,0.513,0.704,0.891,300,700
+composite,perp,unmatched,35959,247,2.013,0.058,-0.069,0.236,0.556,0.732,0.902,300,700
+perp,composite,matched,67504,251,1.952,0.062,-0.053,0.194,0.512,0.705,0.892,300,700
+perp,composite,unmatched,58630,250,1.566,0.052,-0.128,0.309,0.616,0.766,0.908,300,600

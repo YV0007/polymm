@@ -21,7 +21,11 @@ echo "== $(date -u +%FT%TZ) start (HEAD $(git rev-parse --short HEAD))"
 # own TTL timer is the second guard if this laptop dies first.
 trap '"${B[@]}" down' EXIT
 "${B[@]}" up --ttl "$TTL" || { echo "ERROR: burst server did not come up"; exit 1; }
-"${B[@]}" bg 'bash ops/refresh.sh' || { echo "ERROR: could not start the refresh"; exit 1; }
+# Why forward these: `bg` runs the command through ssh, which carries no environment, so the knobs
+# refresh.sh already understands (SKIP_SIM, SKIP_REWARDS, WITH_CHECKS, FETCH_WORKERS) are unreachable
+# from here unless they are written into the command line. Defaults = refresh.sh's own.
+"${B[@]}" bg "SKIP_SIM=${SKIP_SIM:-0} SKIP_REWARDS=${SKIP_REWARDS:-0} WITH_CHECKS=${WITH_CHECKS:-0} FETCH_WORKERS=${FETCH_WORKERS:-64} bash ops/refresh.sh" \
+  || { echo "ERROR: could not start the refresh"; exit 1; }
 
 # Why poll a status file and not hold one ssh session: a Wi-Fi drop or a sleeping laptop would
 # kill a long session (and the job with it); the job runs detached, this loop just looks.

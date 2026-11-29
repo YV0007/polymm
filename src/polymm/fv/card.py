@@ -154,9 +154,75 @@ def ladder_card(runs: list[dict]) -> dict:
             "next": f"Latest rung '{cur_rows[-1]['run']}'; the Kalman stays the benchmark to beat (D-060). Reading of the latest run: {NOTES.get(cur_rows[-1]['run'], 'reports/fv/' + cur_rows[-1]['run'] + '/')}."}
 
 
+def response_card(repo: Path) -> list[dict]:
+    """The book's response to a BTC jump with the jump read on the composite vs single venues (research/fv/response_composite.py).
+    Why a card of its own: it is the event-study view of the same pass-through the harness fits (how much, by when, per
+    jump size), and the number a desk asks first: how much of the move is still to come when an order can land."""
+    d = repo / "research" / "fv"
+    if not (d / "response_composite_table.csv").exists() or not (d / "response_composite_agg.csv").exists():
+        return []
+    tab = read_csv(d / "response_composite_table.csv")
+    agg = read_csv(d / "response_composite_agg.csv")
+    mt = read_csv(d / "response_composite_matched_table.csv") if (d / "response_composite_matched_table.csv").exists() else []
+    run = json.loads((d / "response_composite_run.json").read_text()) if (d / "response_composite_run.json").exists() else {}
+    at = lambda base, thr: next((r for r in tab if r["base"] == base and float(r["thr_bp"]) == thr), {})  # noqa: E731
+    perp, comp = at("perp", 1.0), at("composite", 1.0)
+    if not perp or not comp:
+        return []
+
+    def curve(base: str, thr: float, share: bool) -> list:
+        g = sorted((r for r in agg if r["base"] == base and float(r["thr_bp"]) == thr), key=lambda r: r["h_ms"])
+        if not g:
+            return []
+        end = g[-1]["mean"] or 1.0
+        return [[r["h_ms"], (r["mean"] / end) if share else r["mean"], None if share else r["mean"] - 2 * (r["se"] or 0), None if share else r["mean"] + 2 * (r["se"] or 0)]
+                if not share else [r["h_ms"], r["mean"] / end] for r in g if -500 <= r["h_ms"] <= 3000]
+
+    def t50(base: str) -> float:
+        g = sorted((r for r in agg if r["base"] == base and float(r["thr_bp"]) == 1.0 and r["h_ms"] >= 0), key=lambda r: r["h_ms"])
+        end = g[-1]["mean"]
+        xs, ys = [r["h_ms"] for r in g], [r["mean"] / end for r in g]
+        for i in range(1, len(xs)):
+            if ys[i] >= 0.5:
+                return xs[i - 1] + (0.5 - ys[i - 1]) / (ys[i] - ys[i - 1]) * (xs[i] - xs[i - 1])
+        return float("nan")
+
+    t_perp, t_comp = t50("perp"), t50("composite")
+    left_100 = comp["plateau_5s_cents_per_bp"] * (1 - comp["frac_100ms"])
+    c2 = at("composite", 2.0)
+    unm = next((r for r in mt if r["base"] == "perp" and r["part"] == "unmatched"), {})
+    share_m = run.get("share_perp_matched_by_composite")
+    days = run.get("days", [])
+    period = f"{len(days)} days, {days[0]} → {days[-1][5:]}, {comp['hours']} h" if days else f"{comp['hours']} h"
+    verdict = (f"After a ≥ 1 bp jump the book is half-way at {t_perp:.0f} ms on the perp and {t_comp:.0f} ms on the composite, 90 % done at 1 s on both: "
+               f"the delay is the book's own, not venue noise. The composite raises the final response from {perp['plateau_5s_cents_per_bp']:.2f} to "
+               f"{comp['plateau_5s_cents_per_bp']:.2f} ¢/bp with {100 * (1 - comp['events'] / perp['events']):.0f} % fewer events. "
+               f"100 ms after we see a jump, {left_100:.2f} ¢ per bp is still to come.")
+    kp = [kpi("half-way time, composite", t_comp, "ms", "ms", note=f"perp {t_perp:.0f} ms; 90 % at 1 s"),
+          kpi("final response, composite", comp["plateau_5s_cents_per_bp"], "¢/bp", "f2", se=comp["plateau_se"], tone="good",
+              note=f"perp {perp['plateau_5s_cents_per_bp']:.2f}; OKX {at('okx', 1.0).get('plateau_5s_cents_per_bp', float('nan')):.2f}, Bybit {at('bybit', 1.0).get('plateau_5s_cents_per_bp', float('nan')):.2f}"),
+          kpi("still to come at 100 ms", left_100, "¢/bp", "f2", tone="good", note=f"{100 * comp['frac_100ms']:.0f} % done; {100 * comp['frac_300ms']:.0f} % at 300 ms"),
+          kpi("≥ 2 bp: final / t50", c2.get("plateau_5s_cents_per_bp"), "¢/bp", "f2", note=f"t50 {c2.get('t50_ms')} ms, {c2.get('events', 0):,} events" if c2 else ""),
+          kpi("perp jumps the composite also flags", 100 * share_m if share_m is not None else None, "%", "f1",
+              note=f"the rest still move the book {unm.get('plateau_5s_cents_per_bp', float('nan')):.2f} ¢/bp" if unm else "")]
+    charts = [chart("Share of the 5 s move done after a ≥ 1 bp jump (timing)", "line",
+                    [{"name": "perp", "points": curve("perp", 1.0, True)}, {"name": "composite", "points": curve("composite", 1.0, True)}],
+                    "ms after the jump (receive clock)", "share of the 5 s move", note="Same half-way time: stripping venue noise does not change the book's delay."),
+              chart("Polymarket mid, ¢ per bp of the jump (amplitude, ± 2 SE across hours)", "line",
+                    [{"name": b, "points": curve(b, 1.0, False)} for b in ("perp", "composite", "okx", "bybit") if curve(b, 1.0, False)],
+                    "ms after the jump", "¢ per bp", zero=True, note="The composite's jumps are fewer and more real: the response per bp is 10 % larger.")]
+    rows = sorted(tab, key=lambda r: (float(r["thr_bp"]), r["base"]))
+    tables = [table("By base and jump size", [("base", "jump read on", "text"), ("thr_bp", "≥ bp", "f1"), ("events", "events", "int"), ("hours", "hours", "int"),
+                                              ("plateau_5s_cents_per_bp", "final ¢/bp", "f2"), ("plateau_se", "SE", "f2"), ("frac_100ms", "done 100 ms", "f2"),
+                                              ("frac_300ms", "300 ms", "f2"), ("frac_1s", "1 s", "f2"), ("t50_ms", "t50 ms", "int"), ("t80_ms", "t80 ms", "int")], rows)]
+    return [{"id": "fv-response-composite", "tab": TAB, "order": ORDER + 5, "title": "Book response to a BTC jump: composite vs single venues",
+             "status": "current", "decision": "D-071", "as_of": file_date(d / "response_composite_table.csv"), "period": period,
+             "verdict": verdict, "source": "research/fv_response_composite.md", "kpis": kp, "charts": charts, "tables": tables,
+             "limits": "Receive clock (S1's curves were on venue stamps: perp t50 338 ms there, the difference is our feed latency). Mean response, not a fill-conditional one; the first 30 s and last 60 s of each window are excluded.",
+             "next": "Step 4 of the conversion plan: is the size effect (per-bp response 1.98 → 1.30 → 0.53 at ≥ 1 / 2 / 5 bp, t50 300 → 700 ms) speed, amplitude, or BTC's own reversal."}]
+
+
 def build(repo: Path) -> list[dict]:
     runs = [_run(p) for p in _runs(repo / "reports" / "fv")]
-    if not runs:
-        return []
-    runs.sort(key=lambda R: (R["as_of"], R["name"]))
-    return [ladder_card(runs)] + [run_card(R) for R in runs]
+    cards = [ladder_card(runs)] + [run_card(R) for R in sorted(runs, key=lambda R: (R["as_of"], R["name"]))] if runs else []
+    return cards + response_card(repo)

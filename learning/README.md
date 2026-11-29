@@ -37,6 +37,8 @@ Production code stays Claude's (D-005). Drills are Yehor's: answers in the chat,
 | ML | Huber loss, IRLS | fitting machine (D-054) | chat 2026-11-18 | seen |
 | ML | walk-forward splits, embargo, leakage, the shuffled-target check | the judge, D10 | [L002](L002_walk_forward.md) | new |
 | statistics | scoring rules: median vs mean on a tick floor, MAE vs RMSE, the size slope | the judge, D12 (first harness run 2026-11-20) | [L004](L004_scoring_rule_tick_floor.md) | new |
+| statistics | reading a fit: weight in effect, variance share, $R^2$ by horizon, all from the sufficient statistics | judge output of a feature batch (bands, 2026-11-23) | [L005](L005_reading_a_fit.md) | new |
+| statistics | reading a pass-through surface: cell ratio $G_c(h)$, block jackknife SE, dispersion test $Q$, collapse, attribution by fingerprint | conversion structure plan, steps 0–3 (2026-11-29) | [L006](L006_surface_method.md) | new |
 | ML | logistic regression by Newton / IRLS, AUC | followers' trigger (D-058) | | |
 | ML | k-means, standardisation | taker classes (D-055) | | |
 | maths | log-odds, the logistic function, why we work in $x$ not $p$ | target (D-054) | | |

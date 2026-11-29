@@ -218,3 +218,20 @@ The common mistakes:
 - trusting ILS when IS is that loose;
 - treating events inside an hour as independent samples, which is why the SEs here are across hours;
 - quoting a response in raw cents per bp across regimes with different deltas.
+
+## 8 · Update 2026-11-21: the same metrics on seven days (11-13 → 11-19)
+
+Rerun of `polymm-feeds s1` on every parsed grid day (147 hours, 71 163 perp events ≥ 1 bp; 11-20's tables were not in the bucket yet). Outputs in `research/s1_all/`; the three-day tables above stay as they were. 139 s, 1.4 GB peak on the laptop.
+
+| Perp move | Events | Hours | Book response at 5 s | at our receive (~134 ms) | +300 ms | +500 ms | +1 s | $t_{50}$ | $t_{80}$ |
+|---|---|---|---|---|---|---|---|---|---|
+| ≥ 1 bp, 3 days | 38 724 | 51 | 1.45 ¢ per bp | 10 % | 43 % | 65 % | 85 % | 400 ms | 900 ms |
+| ≥ 1 bp, 7 days | 71 163 | 147 | 1.75 ¢ per bp | 11 % | 45 % | 68 % | 89 % | 400 ms | 700 ms |
+| ≥ 2 bp, 7 days | 8 437 | 98 | 1.23 ¢ per bp | 5 % | 26 % | 51 % | 80 % | 500 ms | 1.1 s |
+| ≥ 5 bp | 195 | 4 | 0.37 ¢ per bp | unchanged: only the four weekend hours have ≥ 20 such events | | | | | |
+
+Per day: $t_{50}$ = 400 ms on all seven days; $t_{80}$ 700–1100 ms; fraction done at 158 ms 0.15–0.21; response at 5 s 1.35 (11-15) → 2.07 ¢ per bp (11-18). The weekdays 11-16 → 11-19 have a third of the weekend's ≥ 1 bp events per day (7–9 k vs 18–20 k) and a larger response in cents, as §3 predicted: calmer hours, smaller σ, larger delta. By session: Europe fastest ($t_{50}$ 300 ms, 2.06 ¢ per bp), US slowest (500 ms, 1.58 ¢ per bp).
+
+Information shares pooled over the 147 hours are within 0.02 of the three-day values for every venue (perp 0.39, OKX 0.39, Bybit 0.48, spot 0.19, Coinbase 0.13, Hyperliquid 0.00 at the midpoint). Nothing in §1–§6 changes.
+
+What it says for the fair-value feature (D-060): the book's absorption clock is stable at 400 ms, so a feature read through a 2 s window is on average three quarters absorbed when read. The feature must carry the age of the BTC move.

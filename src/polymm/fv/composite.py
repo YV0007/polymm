@@ -44,7 +44,7 @@ log = logging.getLogger(__name__)
 NS = D.NS
 STEP_NS = D.STEP_NS
 CACHE = Path("reports/fv/cache/composite")  # per-venue bin frames and per-day weights; small, rebuilt from the bucket at will
-SHORT = {"binance_perp_bbo": "bn", "okx_bbo": "okx", "bybit_book": "bybit"}
+SHORT = {"binance_perp_bbo": "bn", "okx_bbo": "okx", "bybit_book": "bybit", "bybit_bbo": "bybit1"}  # bybit1: the 10 ms level-1 top (D-069)
 REPLAY_CHUNK = 500_000  # rows of the Bybit level table turned into Python lists at a time (≈ 90 MB), never the whole hour
 
 
@@ -146,6 +146,13 @@ def venue_bins_cached(root: Path, table: str, day: str, cache: Path = CACHE) -> 
     t0, t1 = day_range(day)
     tt = time.perf_counter()
     df = bybit_top_bins(root, t0, t1) if table == "bybit_book" else D.venue_bins(root, t0, t1, table)
+    if df.height == 0:
+        # Why not cache an empty day: no files under feeds/tables/<table>/dt=<day> means either the venue was not recorded
+        # yet (bybit_bbo starts 2026-11-26 13:02 UTC, D-069) or the partition was simply not fetched (D-063: fetch, use,
+        # evict). A cached empty frame would turn the second case into the first for good, and every later run would
+        # silently build the composite without that venue under the same hash. Rebuilding an absent day costs one glob.
+        log.warning("venue bins %s %s: no rows (partition absent or venue not recorded yet); not cached, the venue is dropped for this day", table, day)
+        return df
     f.parent.mkdir(parents=True, exist_ok=True)
     df.write_parquet(f)
     log.info("venue bins %s %s: %d bins in %.0f s", table, day, df.height, time.perf_counter() - tt)
@@ -298,12 +305,17 @@ def composite_bins(root: Path, t0: int, t1: int, cache: Path = CACHE) -> pl.Data
     frames = {v: venue_bins_cached(root, v, day, cache) for v in venues}
     wd = weights_for_day(root, day, venues, cfg["weights"], cfg["noise_floor"], cache)
     out, cov = compose(frames, wd["weights"], t0, t1, anchor=venues[0], stale_s=cfg["stale_s"])
-    rec = {"day": day, "config_hash": C.config_hash(), "venues": list(venues), **wd, "coverage": cov}
+    absent = [v for v in venues if frames[v].height == 0]  # a venue with no rows that day: "drop, never zero" leaves it out
+    rec = {"day": day, "config_hash": C.config_hash(), "venues": list(venues), "absent_venues": absent, **wd, "coverage": cov}
     d = cache / "runs" / C.config_hash()
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{day}.json").write_text(json.dumps(rec, indent=1, default=str))
-    log.info("composite %s: weights %s, defined %.4f, all valid %.4f, bridges %d", day,
-             {SHORT.get(k, k): round(v, 3) for k, v in wd["weights"].items()}, cov["defined"] / cov["bins"], cov["all_valid"] / cov["bins"], cov["bridges"])
+    log.info("composite %s: weights %s, defined %.4f, all valid %.4f, bridges %d%s", day,
+             {SHORT.get(k, k): round(v, 3) for k, v in wd["weights"].items()}, cov["defined"] / cov["bins"], cov["all_valid"] / cov["bins"], cov["bridges"],
+             f", ABSENT {absent}" if absent else "")
+    if absent and len(venues) - len(absent) < 2:
+        # Why raise: with one venue left the "composite" is that venue's own series, another contract than the hash says
+        raise RuntimeError(f"composite {day}: only {len(venues) - len(absent)} venue(s) have data ({absent} absent); fetch the partitions first")
     return out
 
 

@@ -1,8 +1,9 @@
 #!/bin/bash
 # Research refresh, run ON the burst server (D-063), started by ops/weekly_refresh.sh from the laptop:
-#   1. fetch from the bucket: the parsed data layers (events, spot, reference, backfill) and the
-#      previous run's derived reports/ (replays, .complete markers, queue/sim per-day caches);
-#      then check every Parquet file is complete; stop on either failure
+#   1. fetch from the bucket, 32 objects in flight (D-072): the tables a step below reads (an explicit
+#      allowlist, D-073; WITH_CHECKS=1 adds the recorder health and WS resolutions tables for the
+#      data-quality checks) and the previous run's derived reports/ (replays, .complete markers,
+#      queue/sim per-day caches); then check every Parquet file is complete; stop on either failure
 #   2. for every UTC day from FIRST to yesterday without a .complete marker:
 #        polymm quality (replay + checks + strict clean windows) and polymm vol (σ series)
 #   3. polymm fair over all days (walk-forward; refreshes the Gamma strikes/outcomes)
@@ -31,12 +32,32 @@ fail() { echo "ERROR: $*"; echo failed > "$STATUS"; exit 1; }
 echo "== $(date -u +%FT%TZ) start (commit $(cat DEPLOYED_COMMIT 2>/dev/null || echo ?))"
 
 echo "-- fetch"
-# Why every day of these four layers: fair, markouts and sim are walk-forward over all days.
-# Why not raw/ or feeds/: no step here reads them (raw is the re-parse backup, feeds have their own
-# research commands). The dashboard's GB-per-day therefore counts the parsed layers only.
-$F fetch --root data --prefix events/ --prefix spot/ --prefix reference/ --prefix backfill/ | tail -1 \
+# Why an explicit allowlist (D-073): the fetch costs one round trip per object and the parsed layers are
+# ~2 500 objects of 6-9 KB per table per day, so what is fetched is decided by object count, not bytes.
+# Every prefix here has a reader in a step below, found by reading the code; the producer → consumer
+# table is research/refresh_fetch.md. Every day of these layers: fair, markouts and sim are walk-forward.
+# Not fetched, and why: events/health (recorder heartbeat, 59 k objects; read only by the dashboard's
+# recorder checks and one informational quality.md row) and events/resolutions (a Gamma-vs-WS outcome
+# check in fair's reference build) are checks, not inputs → WITH_CHECKS=1 adds them; events/tick_changes
+# has no reader; backfill/binance_raw and backfill/wallet_trades feed research modules (takers,
+# participants) that this script never runs; raw/ and feeds/ as before (re-parse backup, own commands).
+# Nothing is lost: `polymm-feeds fetch --prefix …` pulls any of them on demand.
+DATA_PREFIXES=(events/book_events/ events/tob/ events/trades/ spot/spot_quotes/ spot/spot_trades/
+               reference/markets/ reference/rewards/ reference/rewards_books/ backfill/spot_trades_hist/)
+[[ "${WITH_CHECKS:-0}" == 1 ]] && DATA_PREFIXES+=(events/health/ events/resolutions/)
+# Why these report subtrees only: they are the previous run's caches a step below reuses (replays and
+# .complete markers under fair/, markouts' fair_oos, queue probes, sim days) or what `polymm dashboard`
+# reads (fv runs for the fair-value card). reports/{competitors,participants,takers,screen,s5,2026-11-0x}
+# belong to research commands this script never runs. `reports/sim` (no slash) covers sim, sim_diag,
+# sim_ev, sim_diag_ev, sim_sec.
+REPORT_PREFIXES=(reports/fair/ reports/markouts/ reports/queue/ reports/rewards/ reports/sim reports/dashboard/ reports/fv/)
+# Why 64 workers (D-072): the fetch is latency-bound and scaled to 64 in flight on the laptop (research/refresh_fetch.md §3).
+FETCH_WORKERS=${FETCH_WORKERS:-64}
+args=(); for p in "${DATA_PREFIXES[@]}"; do args+=(--prefix "$p"); done
+$F fetch --root data --workers "$FETCH_WORKERS" "${args[@]}" | grep -v " fetch: " | tail -1 \
   || fail "fetch of the data layers failed"
-$F fetch --root . --prefix reports/ | tail -1 || fail "fetch of the reports cache failed"
+args=(); for p in "${REPORT_PREFIXES[@]}"; do args+=(--prefix "$p"); done
+$F fetch --root . --workers "$FETCH_WORKERS" "${args[@]}" | grep -v " fetch: " | tail -1 || fail "fetch of the reports cache failed"
 .venv/bin/python -I ops/check_parquet.py data_vps || fail "damaged Parquet files (listed above)"
 
 YDAY=$(date -u -d yesterday +%F)

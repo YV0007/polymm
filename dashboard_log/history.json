@@ -119,5 +119,16 @@
   "m1_fair_15m_c": -0.1424,
   "edge_keep_half_15m_c": 0.895042,
   "tests_passed": 201
+ },
+ {
+  "data_through": "2026-11-23",
+  "generated_at": "2026-11-27T16:32:36Z",
+  "days_recorded": 1,
+  "fills_analyzed": 1163711,
+  "fair_skill30_15m": 0.009772,
+  "fair_brier_15m": 0.146627,
+  "m1_fair_15m_c": -0.1424,
+  "edge_keep_half_15m_c": 0.895042,
+  "tests_passed": 217
  }
 ]

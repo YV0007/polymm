@@ -125,7 +125,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--days", default="2026-11-16..2026-11-24")
     ap.add_argument("--train-days", default="2026-11-14..2026-11-24", help="the pool the fit draws from; only days before each stream day are used")
     ap.add_argument("--feats", default=",".join(FEATS))
-    ap.add_argument("--btc-source", default=C.BTC_SOURCE, choices=("perp", "spot"), help="the BTC reference series (D-066); the hash and cache keys follow it")
+    ap.add_argument("--btc-source", default=C.BTC_SOURCE, choices=C._BTC_SOURCES,
+                    help="the BTC reference series (D-066, D-071: the composite by default); the hash and cache keys follow it")
     ap.add_argument("--root", default="data_vps")
     ap.add_argument("--ref", default="reports/fair/reference/markets_ref.parquet")
     ap.add_argument("--cache", default="reports/fv/cache")

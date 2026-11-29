@@ -1,0 +1,7 @@
+stat,value
+hours where the perp has the highest IS midpoint,4% of 51
+hours where the perp has the highest CS,8%
+"median Spearman ρ of the venue ranking, hour to hour",0.94
+2026-11-13 ranking by median IS midpoint,bybit > bn_perp > okx > bn_spot > cb > hl
+2026-11-14 ranking by median IS midpoint,bybit > okx > bn_perp > bn_spot > cb > hl
+2026-11-15 ranking by median IS midpoint,bybit > bn_perp > okx > bn_spot > cb > hl
