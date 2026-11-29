@@ -5,7 +5,7 @@
     measure   per-market and per-family measures and score       -> reports/screen/{markets.parquet,families.parquet}
     report    summary.md, figures, note tables                    -> research/screen/
 
-Why a module entry point: cli.py is being edited by other chats.
+A module entry point: cli.py has concurrent edits in flight.
 """
 from __future__ import annotations
 

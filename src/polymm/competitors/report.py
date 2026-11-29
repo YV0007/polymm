@@ -37,7 +37,7 @@ def fig_race(j: pl.DataFrame, fig: Path) -> None:
     f, ax = plt.subplots(figsize=(7, 4))
     for c, col, lab in (("dt_touch_ms", "#3dd6c0", "stale touch repriced or gone"), ("dt_trade_ms", "#f47c8c", "first taker trade on the stale side")):
         x = np.sort(j[c].drop_nulls().to_numpy())
-        y = np.arange(1, len(x) + 1) / j.height          # Why divide by all jumps: the curve then shows the share that never happened within 10 s
+        y = np.arange(1, len(x) + 1) / j.height          # Divided by all jumps: the curve then shows the share that never happened within 10 s
         ax.step(x, y, where="post", color=col, label=lab)
     ax.set_xscale("log"); ax.set_xlim(10, 10_000); ax.set_ylim(0, 1); ax.grid(True, alpha=.4)
     ax.set_xlabel("ms after the Binance 1 s move crossed 3 bps (venue clocks)"); ax.set_ylabel("share of jumps")

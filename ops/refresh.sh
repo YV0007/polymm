@@ -12,10 +12,10 @@
 #   6. polymm dashboard  -> reports/dashboard/dashboard_data.json and dashboard_log/ (D-061)
 #   7. push reports/ and the rewards snapshots back to the bucket, so the next run reuses them
 # Writes logs/refresh.status = running | done | failed; the laptop waits on it.
-# Why the bucket and not the laptop (D-063): the server sits in the bucket's datacenter (fsn1), so
+# The bucket and not the laptop (D-063): the server sits in the bucket's datacenter (fsn1), so
 # ~40 GB comes in minutes, and the laptop (8 GB RAM, small disk) holds none of it.
-# Why plots are off: the reports' PNGs live in research/ (tracked); a refresh must not rewrite them.
-# Why a .complete marker: a day is final once it has ended and been uploaded; a day run on partial
+# Plots are off: the reports' PNGs live in research/ (tracked); a refresh must not rewrite them.
+# A .complete marker: a day is final once it has ended and been uploaded; a day run on partial
 # data (no marker) is redone in full. The markers travel with reports/ through the bucket.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -32,7 +32,7 @@ fail() { echo "ERROR: $*"; echo failed > "$STATUS"; exit 1; }
 echo "== $(date -u +%FT%TZ) start (commit $(cat DEPLOYED_COMMIT 2>/dev/null || echo ?))"
 
 echo "-- fetch"
-# Why an explicit allowlist (D-073): the fetch costs one round trip per object and the parsed layers are
+# An explicit allowlist (D-073): the fetch costs one round trip per object and the parsed layers are
 # ~2 500 objects of 6-9 KB per table per day, so what is fetched is decided by object count, not bytes.
 # Every prefix here has a reader in a step below, found by reading the code; the producer → consumer
 # table is research/refresh_fetch.md. Every day of these layers: fair, markouts and sim are walk-forward.
@@ -45,13 +45,13 @@ echo "-- fetch"
 DATA_PREFIXES=(events/book_events/ events/tob/ events/trades/ spot/spot_quotes/ spot/spot_trades/
                reference/markets/ reference/rewards/ reference/rewards_books/ backfill/spot_trades_hist/)
 [[ "${WITH_CHECKS:-0}" == 1 ]] && DATA_PREFIXES+=(events/health/ events/resolutions/)
-# Why these report subtrees only: they are the previous run's caches a step below reuses (replays and
+# These report subtrees only: they are the previous run's caches a step below reuses (replays and
 # .complete markers under fair/, markouts' fair_oos, queue probes, sim days) or what `polymm dashboard`
 # reads (fv runs for the fair-value card). reports/{competitors,participants,takers,screen,s5,2026-11-0x}
 # belong to research commands this script never runs. `reports/sim` (no slash) covers sim, sim_diag,
 # sim_ev, sim_diag_ev, sim_sec.
 REPORT_PREFIXES=(reports/fair/ reports/markouts/ reports/queue/ reports/rewards/ reports/sim reports/dashboard/ reports/fv/)
-# Why 64 workers (D-072): the fetch is latency-bound and scaled to 64 in flight on the laptop (research/refresh_fetch.md §3).
+# 64 workers (D-072): the fetch is latency-bound and scaled to 64 in flight on the laptop (research/refresh_fetch.md §3).
 FETCH_WORKERS=${FETCH_WORKERS:-64}
 args=(); for p in "${DATA_PREFIXES[@]}"; do args+=(--prefix "$p"); done
 $F fetch --root data --workers "$FETCH_WORKERS" "${args[@]}" | grep -v " fetch: " | tail -1 \
@@ -76,7 +76,7 @@ for d in "${DATES[@]}"; do
           --strict "$out/clean_windows_strict.parquet" --out "$out/vol" --no-plots | tail -2; then
     touch "$out/.complete"
   else
-    # Why stop here: fair, markouts and queue need every day's replay and clean windows.
+    # Stop here: fair, markouts and queue need every day's replay and clean windows.
     fail "$d quality/vol failed; stopping before fair/markouts/queue"
   fi
 done
@@ -86,17 +86,17 @@ $P fair "${DATES[@]}" --no-plots 2>&1 | grep -v "Sortedness\|join_asof" | tail -
 echo "-- markouts"
 $P markouts "${DATES[@]}" --no-plots 2>&1 | tail -2 || echo "ERROR: markouts failed"
 echo "-- queue"
-# Why --reuse: a finished day's probes never change; only new days are built (D-026, D-037).
+# --reuse: a finished day's probes never change; only new days are built (D-026, D-037).
 $P queue "${DATES[@]}" --reuse --no-plots 2>&1 | tail -2 || echo "ERROR: queue failed"
 echo "-- rewards"
-# Why --sample 3: only today's reward configs/books are published; 3 REST snapshots 10 min apart
+# --sample 3: only today's reward configs/books are published; 3 REST snapshots 10 min apart
 # keep the screen and the config snapshot (reference/rewards/dt=…) current (D-029). Weekly now,
 # so the snapshot history has one day a week.
 if [[ "${SKIP_REWARDS:-0}" != 1 ]]; then
   $P rewards "${DATES[@]}" --sample 3 --every 600 --no-plots 2>&1 | tail -2 || echo "ERROR: rewards failed"
 fi
 echo "-- sim"
-# Why --reuse: a day's grid and walk-forward band depend only on that day and earlier ones (D-032).
+# --reuse: a day's grid and walk-forward band depend only on that day and earlier ones (D-032).
 if [[ "${SKIP_SIM:-0}" != 1 ]]; then
   $P sim "${DATES[@]}" --reuse --no-plots 2>&1 | grep -v "Sortedness\|join_asof" | tail -2 || echo "ERROR: sim failed"
 fi
@@ -104,7 +104,7 @@ echo "-- dashboard"
 $P dashboard | tail -1 || echo "ERROR: dashboard failed"
 
 echo "-- push"
-# Why push everything under reports/ (replays included, ~1 GB a day): recomputing quality + vol for
+# Everything under reports/ is pushed (replays included, ~1 GB a day): recomputing quality + vol for
 # every day each week would grow without bound; storage is ~€6.5/TB-month.
 $F push --root . --prefix reports | tail -1 || fail "push of reports/ failed (results are still on the server)"
 $F push --root data --prefix reference/rewards --prefix reference/rewards_books | tail -1 || echo "ERROR: push of the rewards snapshots failed"

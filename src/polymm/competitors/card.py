@@ -20,7 +20,7 @@ def build(repo: Path) -> list[dict]:
     level = read_csv(d / "by_level.csv") + read_csv(d / "by_spread.csv")
     net = sum(r["net60_usd"] or 0 for r in style)
     reb = sum(r["reb_usd"] or 0 for r in style)
-    # Why the median of daily medians, without 11-06: that day was a partial recording (D-056 limits).
+    # The median of daily medians, without 11-06: that day was a partial recording (D-056 limits).
     full = [r for r in race if r["date"] != "2026-11-06"]
     touch_ms = statistics.median(r["dt_touch_ms_p50"] for r in full) if full else None
     win = statistics.mean(r["takers_win"] for r in full) if full else None

@@ -5,7 +5,7 @@
 ## 1. Question
 
 The harness fits one linear model on every row with $30 \le s_{in}$ and $\tau \ge 60$ s (`EDGE_S = (30, 60)`), and scores the last 60 s apart.
-Yehor has decided not to quote the last minute and to park last-two-minute research. Before parking: minute 13 (τ 60–120 s) is **inside** the fit.
+The decision is not to quote the last minute and to park last-two-minute research. Before parking: minute 13 (τ 60–120 s) is **inside** the fit.
 Earlier today we found that pass-through falls with moneyness, that the last two minutes are 2–5× more sensitive (theta), and that minutes
 13–14 carry 48 % of the simulator's rung-1 loss. If minute 13 behaves differently from the body, its rows pull the shared coefficients and the body
 forecast pays for it. The guard: refit with `EDGE_S = (30, 120)` (run `guard_e120`, hash `e7578873408e`) and compare with the current fit (`comp_eq`).

@@ -10,8 +10,8 @@
     W2 0.25s    the same with the 0.25 s forecast
 
 A forecast stamped g is used for instants in [g, g + 100 ms]: the next grid stamp either carries a fresh forecast or
-none (features not finite, first 30 s of a window, a stale feed), and then the quote falls back to the mid. Why not
-forward-fill further: a missing row means the inputs were not trusted at that instant, and a 1 s forecast made from a
+none (features not finite, first 30 s of a window, a stale feed), and then the quote falls back to the mid. No
+further forward-fill: a missing row means the inputs were not trusted at that instant, and a 1 s forecast made from a
 state the model no longer sees is not a forecast.
 
 Attribution (①②③④, D-039) is ALWAYS against the base stream S["fair"], one yardstick for every variant, so ② measures
@@ -63,7 +63,7 @@ def touch_mids(tob: pl.DataFrame, assets: list[str]) -> pl.DataFrame:
 
 
 def mid_stream(tob: pl.DataFrame, assets: list[str], fair_sec: pl.DataFrame) -> pl.DataFrame:
-    """(yes, t, p, v2): the mid at every instant it changed. Why drop unchanged rows: the fair value is piecewise
+    """(yes, t, p, v2): the mid at every instant it changed. Unchanged rows are dropped: the fair value is piecewise
     constant between rows, so a row with the same value only costs the engine a decision (as `fair_ticks` does)."""
     s = touch_mids(tob, assets).sort("yes", "t").with_columns(pl.col("mid").clip(P_CLIP, 1 - P_CLIP).alias("p"))
     s = s.filter((pl.col("p") != pl.col("p").shift(1).over("yes")).fill_null(True))
@@ -81,7 +81,7 @@ def w2_stream(tob: pl.DataFrame, assets: list[str], fair_sec: pl.DataFrame, fc: 
          .join_asof(tm.sort("t"), on="t", by="yes", strategy="backward")   # the latest touch ≤ t
          .join_asof(g.sort("t"), on="t", by="yes", strategy="backward")    # the latest forecast stamp ≤ t
          .drop_nulls("mid"))
-    # Why `≤ max_age`: a forecast stamped g is the state in (g − 100 ms, g]; past the next stamp it is stale, see module doc
+    # `≤ max_age`: a forecast stamped g is the state in (g − 100 ms, g]; past the next stamp it is stale, see module doc
     fresh = (pl.col("t") - pl.col("t_g")) <= max_age_ns
     yh = pl.when(fresh & pl.col("yh").is_finite()).then(pl.col("yh")).otherwise(0.0)
     x = pl.Series(_logit(u["mid"].to_numpy())) + u.select(yh.alias("yh"))["yh"]
@@ -127,7 +127,7 @@ def run_day(d: str, sel: pl.DataFrame, cf: dict, res: dict, idx: pl.DataFrame, r
     for name, Pv in variants.items():
         for model in models:
             R = Dy.run_day(Pv, 3, X.prm_of(c), model=model, lat_ms=lat_ms, seed=seed)
-            a = A.attribute(R["fills"], S["fair"], R["segments"], rk)  # Why the base stream: one yardstick for every variant
+            a = A.attribute(R["fills"], S["fair"], R["segments"], rk)  # The base stream: one yardstick for every variant
             w = A.per_window(a, R["segments"], X.SIZE)
             Ws.append(w.with_columns(pl.lit(d).alias("date"), pl.lit(name).alias("variant"), pl.lit(model).alias("model"), pl.lit(row["fold"][0]).alias("fold")))
             log.info("%s %-8s %-7s: %d windows, pnl %8.2f, mm %8.2f, fills %4d, c2/share %.2f ¢", d, name, model, w.height, w["pnl"].sum(),
@@ -187,7 +187,7 @@ def run(days: list[str], stream_root: Path = Path("reports/fv/stream_perp"), out
         meta_path.write_text(json.dumps(meta, indent=1, default=str))
         log.info("%s done in %.0f s, peak RSS %.2f GB", d, m["day_s"], m["peak_rss_gb"])
         if m["peak_rss_gb"] > max_rss_gb:
-            log.error("peak RSS %.2f GB above the %.1f GB limit; stopping (memory: no heavy runs on the laptop)", m["peak_rss_gb"], max_rss_gb)
+            log.error("peak RSS %.2f GB above the %.1f GB limit; stopping (rule: no heavy runs on the laptop)", m["peak_rss_gb"], max_rss_gb)
             break
     files = sorted((out / "days").glob("*.parquet"))
     if not files:

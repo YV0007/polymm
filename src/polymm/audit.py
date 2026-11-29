@@ -47,7 +47,7 @@ def run_audit(cfg: Config, date: str | None) -> int:
     print("-- health (max of cumulative counters over the day's runs)")
     print(h if h is not None else "  no health files\n")
 
-    # Why per-run: counters reset when the process restarts; a drop in msgs_total
+    # Per-run counters: they reset when the process restarts; a drop in msgs_total
     # between consecutive samples marks a restart, which is itself a gap to know about.
     r = _q(con, f"""
         with s as (
@@ -116,7 +116,7 @@ def run_audit(cfg: Config, date: str | None) -> int:
     print(lat if lat is not None else "")
 
     # ---- Binance spot ---------------------------------------------------------------
-    # Why the two checks: (1) coverage per hour shows where the feed broke; (2) the
+    # Two checks: (1) coverage per hour shows where the feed broke; (2) the
     # Binance event time vs our receive time is the only direct measure of how late
     # we see the price that Polymarket's 15m markets are reacting to.
     sq = _q(con, f"""

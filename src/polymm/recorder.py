@@ -42,14 +42,14 @@ class Recorder:
         self.parquet = ParquetSink(cfg.data_dir)
         self.raw = RawSink(cfg.data_dir, level=rs.raw_zstd_level, rotate_minutes=rs.raw_rotate_minutes)
         self.parser = MarketParser(self.books, self.parquet.buffers, self.universe.token_cond, self.universe.token_pair)
-        # Why one connection per family (D-022): on 2026-11-07/08 Polymarket closed our
+        # One connection per family (D-022): on 2026-11-07/08 Polymarket closed our
         # single connection 9 times as a "slow consumer" while our loop never froze
         # (Binance stamps on the same loop ran without pause) and our socket buffer was
         # empty. The buffer that fills is on their side, per connection, so less flow
         # per connection fills it less often, and a cut stays inside one family.
         # All shards feed the same queue: one consumer, one parser, one clock.
         conn_ids = itertools.count(1)
-        # Why active only (D-041): a paused family gets no connection at all
+        # Active families only (D-041): a paused family gets no connection at all
         names = [f.name for f in cfg.active_families] if rs.ws_shard_by_family else ["all"]
         self.sources: dict[str, WsSource] = {
             n: WsSource(cfg.endpoints.ws_market, self.queue, rs.ping_interval_s, rs.custom_feature_enabled, n, conn_ids)
@@ -59,7 +59,7 @@ class Recorder:
         self.poller = RestPoller(
             self.rest, self.books, self.parser, self.universe.token_cond, rs.rest_poll_interval_s, rs.rest_anchor_interval_s
         )
-        # Binance spot feed. Why its own queue and raw sink: a Polymarket burst must
+        # Binance spot feed. Its own queue and raw sink: a Polymarket burst must
         # not delay Binance receive stamps (and vice versa); the two feeds only share
         # the ParquetSink buffers, the flusher and the clock, which is the point.
         self.spot_queue: asyncio.Queue = asyncio.Queue(maxsize=rs.queue_maxsize)
@@ -83,7 +83,7 @@ class Recorder:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, self._request_stop, sig)
 
-        # Why resolve the universe before connecting: the WS needs a non-empty
+        # The universe is resolved before connecting: the WS needs a non-empty
         # subscription list, and we want the `markets` rows to precede any event.
         await self._universe_tick()
 
@@ -106,7 +106,7 @@ class Recorder:
         self.poller.stop()
         if self.spot_source is not None:
             self.spot_source.stop()
-        # Why in two rounds: producers first, then let the consumers drain what is
+        # Two rounds: producers first, then let the consumers drain what is
         # already queued, then the consumers and the flusher.
         for k, t in tasks.items():
             if k.startswith("source:") or k in ("lag", "poller", "universe", "health", "spot_source"):
@@ -140,7 +140,7 @@ class Recorder:
             d = q.qsize()
             if d > self.queue_max_seen:
                 self.queue_max_seen = d
-            # Why: `await q.get()` on a non-empty queue returns WITHOUT yielding to
+            # `await q.get()` on a non-empty queue returns WITHOUT yielding to
             # the event loop, so a burst would let this task monopolise the loop and
             # starve the WS reader -> TCP backpressure -> server closes us as a
             # "slow consumer". Yield explicitly every few messages.
@@ -151,7 +151,7 @@ class Recorder:
     def _conds_of_conn(self, conn: int) -> list[str] | None:
         """Markets carried by the connection that broke, for scoped reconnect rows.
 
-        Why look up by every conn_id a source used: the consumer may read the marker
+        Looked up by every conn_id a source used: the consumer may read the marker
         after that source already reconnected under a new id. conn 0 = the source
         never connected, so it carried no books: nothing goes stale ([]).
         With a single shared connection the scope is "all" (None), as before D-022."""
@@ -165,7 +165,7 @@ class Recorder:
         return None  # unknown connection: be conservative, mark every book
 
     async def _lag_monitor(self, interval_s: float = 0.1) -> None:
-        """Why: "slow consumer" can mean our loop froze or the venue's buffer filled.
+        """A "slow consumer" can mean our loop froze or the venue's buffer filled.
         A timer that should fire every 100 ms and fires late measures the freeze
         directly; the worst value per health interval goes into `health`."""
         loop = asyncio.get_running_loop()
@@ -266,7 +266,7 @@ class Recorder:
             sp = self.spot_parser.stats
             spot_reconn = self.spot_source.reconnects if self.spot_source is not None else 0
             tob_mm = sum(b.tob_mismatches for b in self.books.values())
-            # Why aggregate: `health` keeps one row per interval; conn_id = newest
+            # Aggregated: `health` keeps one row per interval; conn_id = newest
             # connection id (rises on every reconnect of any shard), reconnects summed.
             srcs = list(self.sources.values())
             conn_id = max(x.conn_id for x in srcs)

@@ -2,7 +2,7 @@
 
 *Learning note, 2026-11-25. Context: the harness fits a linear core (D-054, D-062, D-065, D-066). Question: is the final model
 still "linear in carefully engineered features", or do we move to a net, and what would make us switch? Companion to the
-Notion page "Why engineered features beat raw data + a neural net" (2026-11-18), which argued from SNR ≈ 0.02 at the
+the note "Why engineered features beat raw data + a neural net" (2026-11-18), which argued from SNR ≈ 0.02 at the
 outcome / 30 s level. This note redoes the argument at the quote horizons with the numbers we have now, and ends with a
 vision and measurable switch rules.*
 
@@ -124,7 +124,7 @@ $$
 $$
 
 Summing over features: a model with $p$ parameters pays iff the signal they capture together exceeds $p\,\sigma^2_\varepsilon/N_{\mathrm{eff}}$,
-i.e. $p \lesssim N_{\mathrm{eff}} \cdot R^2/(1-R^2) \approx N_{\mathrm{eff}}\cdot\mathrm{SNR}$. The Notion note's rule is this with everything
+i.e. $p \lesssim N_{\mathrm{eff}} \cdot R^2/(1-R^2) \approx N_{\mathrm{eff}}\cdot\mathrm{SNR}$. That note's rule is this with everything
 spent on signal of equal strength. In practice the signal is concentrated: a few strong features ($m_0$: $t \approx 10$) and a tail of
 weak ones. **The budget question is therefore not "how many parameters may I have" but "how many features have $\lvert t\rvert > 1$ out of
 sample", and the flexible model's problem is that it spends parameters on the tail where $\lvert t\rvert < 1$.**
@@ -143,7 +143,7 @@ Perp run (D-066, 9 test days):
 
 Three readings:
 
-- $R^2 \approx 0.13$–$0.19$ at the quote horizons, mostly earned on jump rows. This is not the 0.02 of the Notion note; that was
+- $R^2 \approx 0.13$–$0.19$ at the quote horizons, mostly earned on jump rows. This is not the 0.02 of that note; that was
   the outcome / 30 s number. **At 0.25–1 s the SNR is ten times higher than the earlier argument assumed.**
 - $\lambda = 0$ on every fold says the ridge penalty is never needed: the 40 coefficients are estimated with room to spare.
   The budget $N_{\mathrm{eff}} \cdot \mathrm{SNR} \approx 3\times10^5 \times 0.2 \approx 6\times10^4$ at 0.25 s. **Data is not what stops us
@@ -356,4 +356,4 @@ Stone 1982 (minimax rates, *Ann. Stat.*); Barron 1993 (*IEEE Trans. Inf. Theory*
 Grinsztajn, Oyallon & Varoquaux 2022 (arXiv 2207.08815, tree models vs deep learning on tabular data); Hastie & Tibshirani
 1993 (varying-coefficient models, *JRSS B*); Belkin et al. 2019 (double descent, *PNAS*); Mallows 1973 ($C_p$); HRT "Trading and
 machine learning" (prefer the linear model when it matches the forest). Project: D-053, D-054, D-060, D-062, D-065, D-066;
-`research/fv_architecture.md`; `research/fv_bands_analysis.md`; Notion "Why engineered features beat raw data + a neural net".
+`research/fv_architecture.md`; `research/fv_bands_analysis.md`; the note "Why engineered features beat raw data + a neural net".

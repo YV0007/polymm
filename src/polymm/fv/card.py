@@ -1,7 +1,7 @@
 """Dashboard cards for the fair-value harness (D-054, D-060): one ladder card across every judged
 run, plus one card per run. Reads only `reports/fv/<run>/` (written by `polymm-fv judge`).
 
-Why one card per run, found by globbing: each harness run is a rung of the feature ladder; a new
+One card per run, found by globbing: each harness run is a rung of the feature ladder; a new
 run (the next feature batch) then shows up on the dashboard by itself the next time
 `polymm dashboard` runs, and the ladder table puts it next to the earlier rungs.
 """
@@ -18,7 +18,7 @@ QUOTE_H = (0.25, 1.0)
 NOTES = {"gap": "research/fv_gap.md", "gap_split": "research/fv_gap_split.md", "bands": "research/fv_bands_reading.md",
          "bands_bend": "research/fv_bend_reading.md", "perp_bands_bend": "research/fv_perp_reading.md", "spot_bands_bend_1114": "research/fv_perp_reading.md",
          "perp_base9": "research/fv_composite.md", "perp_base9_jc": "research/fv_composite.md", "comp_eq": "research/fv_composite.md", "comp_prec": "research/fv_composite.md", "comp_bnokx": "research/fv_composite.md"}
-# Why the source decides the status (D-066, D-071): the harness's BTC series is the frozen C.BTC_SOURCE (the perp from
+# The source decides the status (D-066, D-071): the harness's BTC series is the frozen C.BTC_SOURCE (the perp from
 # 2026-11-25, the equal-weight composite from 2026-11-26); a run on another series is kept on the ladder as the record it
 # was, marked superseded with the decision that replaced it, and never named as the best rung.
 CURRENT_SOURCE = C.BTC_SOURCE
@@ -33,7 +33,7 @@ def _tag(R: dict) -> str:
 
 
 def _runs(root: Path) -> list[Path]:
-    # Why skip smoke*: the smoke run checks the pipeline on two days; its numbers are not a result.
+    # smoke* is skipped: the smoke run checks the pipeline on two days; its numbers are not a result.
     return sorted(p for p in root.glob("*") if (p / "run.json").exists() and (p / "d14_model.csv").exists()
                   and not p.name.startswith("smoke"))
 
@@ -90,7 +90,7 @@ def run_card(R: dict) -> dict:
     plateaus = {f: [r.get(f"plateau_{f}") for r in R["folds"] if r.get(f"plateau_{f}") is not None] for f in R["feats"]}
     t50 = {f: [r.get(f"t50_{f}") for r in R["folds"] if r.get(f"t50_{f}") is not None] for f in R["feats"]}
     def msd(xs: list[float]) -> tuple:
-        # Why mean ± fold sd: the same summary D-060 quotes (plateau 0.106 ± 0.058), so the card and the decision agree.
+        # Mean ± fold sd: the same summary D-060 quotes (plateau 0.106 ± 0.058), so the card and the decision agree.
         if not xs:
             return None, None
         m = sum(xs) / len(xs)
@@ -133,7 +133,7 @@ def ladder_card(runs: list[dict]) -> dict:
                      "days": f"{R['days'][0][5:]} → {R['days'][-1][5:]}" if R["days"] else "", "folds": len(R["folds"]),
                      "z25": z25.get("mean"), "z1": z1.get("mean"), "z1_t": z1.get("t"), "k25": k25.get("mean"), "k1": k1.get("mean"),
                      "k1_wins": f"{k1.get('wins')}/{k1.get('n')}"})
-    # Why only current runs compete for "best": gains on different BTC series and different days are not one ladder (D-066)
+    # Only current runs compete for "best": gains on different BTC series and different days are not one ladder (D-066)
     cur = [R for R in runs if R["current"]] or runs
     cur_rows = [r for r, R in zip(rows, runs) if R in cur]
     best = max(cur_rows, key=lambda r: r["k1"] if r["k1"] is not None else -9)
@@ -156,7 +156,7 @@ def ladder_card(runs: list[dict]) -> dict:
 
 def response_card(repo: Path) -> list[dict]:
     """The book's response to a BTC jump with the jump read on the composite vs single venues (research/fv/response_composite.py).
-    Why a card of its own: it is the event-study view of the same pass-through the harness fits (how much, by when, per
+    A card of its own: it is the event-study view of the same pass-through the harness fits (how much, by when, per
     jump size), and the number a desk asks first: how much of the move is still to come when an order can land."""
     d = repo / "research" / "fv"
     if not (d / "response_composite_table.csv").exists() or not (d / "response_composite_agg.csv").exists():

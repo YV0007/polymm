@@ -60,7 +60,7 @@ def fig_scatter(m: pl.DataFrame, fig: Path) -> None:
 
 
 def fig_families(fa: pl.DataFrame, fig: Path) -> None:
-    # Why M_star: the 30-minute markout does not exist for a 15-minute market; τ* is 30 min or the longest horizon the market allows
+    # M_star: the 30-minute markout does not exist for a 15-minute market; τ* is 30 min or the longest horizon the market allows
     d = fa.filter(pl.col("M_star_c").is_not_null() & (pl.col("marked") >= 3)).sort("M_star_c")
     f, ax = plt.subplots(figsize=(8, 0.28 * d.height + 1.5))
     y = np.arange(d.height)
@@ -73,11 +73,11 @@ def fig_families(fa: pl.DataFrame, fig: Path) -> None:
 
 
 def fig_score(m: pl.DataFrame, fig: Path) -> None:
-    # Why score_lo: ranking by the lower interval bound is the conservative desk habit; a point estimate from one afternoon ranks noise first
+    # score_lo: ranking by the lower interval bound is the conservative desk habit; a point estimate from one afternoon ranks noise first
     d = m.filter(pl.col("ranked")).sort("score_lo", descending=True).head(30)
     f, ax = plt.subplots(figsize=(8, 7))
     y = np.arange(d.height)[::-1]
-    # Why clip: the point estimate uses the full sample while lo/hi are bootstrap quantiles; with few hour blocks they can straddle it
+    # Clipped: the point estimate uses the full sample while lo/hi are bootstrap quantiles; with few hour blocks they can straddle it
     err = np.clip(np.vstack([(d["score"] - d["score_lo"]).to_numpy(), (d["score_hi"] - d["score"]).to_numpy()]), 0, None)
     ax.barh(y, d["score"], xerr=err, color="#5ab0f0", ecolor="#999", capsize=2)
     ax.set_yticks(y); ax.set_yticklabels([f'{q[:38]} [{fam}]' for q, fam in zip(d["question"], d["family"])], fontsize=6)

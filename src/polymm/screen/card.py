@@ -16,9 +16,9 @@ def build(repo: Path) -> list[dict]:
     top = read_csv(d / "top30_markets.csv")
     ranked = [m for m in mk if m.get("ranked") in (1, True) and m.get("M_star_c") is not None and m.get("usd_per_h")]
     vol = sum(m["usd_per_h"] for m in ranked)
-    # Why volume-weighted: it is what the average resting dollar earns, the number D-057 headlines.
+    # Volume-weighted: it is what the average resting dollar earns, the number D-057 headlines.
     vw = sum(m["M_star_c"] * m["usd_per_h"] for m in ranked) / vol if vol else None
-    # Why the score's lower bound: D-057's "34 of 84 above 0" counts the score interval (markout + rebate + rewards).
+    # The score's lower bound: D-057's "34 of 84 above 0" counts the score interval (markout + rebate + rewards).
     above = sum(1 for m in ranked if (m.get("score_lo") or -1) > 0)
     rf = sorted([f for f in fam if (f.get("ranked") or 0) > 0], key=lambda f: -(f.get("score_median") or -99))
     verdict = (f"Across {len(ranked)} ranked markets ({vol / 1e3:,.0f} k USD/h) the volume-weighted maker markout is {vw:+.2f} ¢/share: "

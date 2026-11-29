@@ -360,7 +360,7 @@ For every feed, in this order, before any modelling:
    chart above is worth more than the correlation table for forming the hypotheses S2 will test.
 8. **Count what you dropped** and make sure the count is in the output. "Clean" without a count is a claim.
 
-## 10. Checkpoint for Yehor, and next steps
+## 10. Checkpoint and next steps
 
 **Proposed first venue set for S1 (the filter):** `bn_perp`, `bn_spot`, `okx`, `bybit`, `cb` (with
 `usdt` for the basis), `chainlink`, `pyth`. Reasons: the four fast venues are the information; Coinbase

@@ -133,10 +133,10 @@ inside a window (D-049: 21 ¢/bp at the money 30 s before the end), which is why
 absorbed by the fitted amplitude.
 
 **Phase 1 slope:** digital delta with $\tau_{\text{eff}}$ from D-049 and $\sigma$ = trailing 15-minute realized vol of 1 s BTC
-returns (a placeholder: volatility modelling is Yehor's later work). Sanity check against S1: the delta averaged over the
+returns (a placeholder: volatility modelling is later work). Sanity check against S1: the delta averaged over the
 S1 events' moneyness and time-to-expiry must land near 1.45 ¢/bp / pass-through.
 
-**Parked improvements to $s_t$ (2026-11-20, Yehor's call: later, as a separate topic).** (1) Implied moneyness: take
+**Parked improvements to $s_t$ (2026-11-20: later, as a separate topic).** (1) Implied moneyness: take
 $d_t = \Phi^{-1}(p_t)$ from the book instead of $\ln(B_t/K)/(\sigma\sqrt\tau)$, so only $\sigma\sqrt\tau$ stays model-dependent.
 (2) TWAP delta in the last minute: the expected settlement is $\hat T_t = \frac{1}{60}[\int_{T-60}^{t} B_u\,du + (T-t)B_t]$, so the
 slope is scaled by $(T-t)/60$ inside the last 60 s and the moneyness uses $\hat T_t$. (3) Phase 2: slope estimated from the book

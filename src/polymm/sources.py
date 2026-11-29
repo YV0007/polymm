@@ -1,6 +1,6 @@
 """WsSource: the listener. Stamp, enqueue, nothing else.
 
-Why so minimal: `ts_recv_ns` is the only measurement in the whole system that
+Kept minimal: `ts_recv_ns` is the only measurement in the whole system that
 must be precise. Anything the listener does besides stamping (parsing, disk)
 delays the stamp on the *next* frame during a burst.
 
@@ -40,7 +40,7 @@ class WsSource:
         self.ping_interval_s = ping_interval_s
         self.custom_feature = custom_feature
         self.name = name  # shard label (market family) for logs
-        # Why a shared counter: with one connection per family, conn_id must stay
+        # A shared counter: with one connection per family, conn_id must stay
         # unique across all of them, so a RECONNECT marker (and every stored row's
         # conn_id) points at exactly one connection.
         self._conn_ids = conn_ids if conn_ids is not None else itertools.count(1)
@@ -64,7 +64,7 @@ class WsSource:
         try:
             if add:
                 op = {"assets_ids": sorted(add), "type": "market", "operation": "subscribe"}
-                # Why: a subscribe op without this flag switches custom features
+                # A subscribe op without this flag switches custom features
                 # (best_bid_ask, new_market, market_resolved) off for the whole
                 # connection; verified 2026-11-06, the feed died at every 15m roll.
                 if self.custom_feature:
@@ -87,9 +87,9 @@ class WsSource:
                 await asyncio.sleep(1.0)  # universe not resolved yet
                 continue
             try:
-                # Why max_size: a full `book` for a deep market can exceed the
+                # max_size: a full `book` for a deep market can exceed the
                 # 1 MiB default and would close the connection.
-                # Why max_queue: websockets stops reading the socket when its own
+                # max_queue: websockets stops reading the socket when its own
                 # frame queue is full (default 16 frames). During a burst that
                 # propagates to TCP and Polymarket closes "slow consumers". A deep
                 # queue absorbs the burst in memory instead.
@@ -128,7 +128,7 @@ class WsSource:
             backoff = min(backoff * 2, 30.0)
 
     async def _pinger(self, ws) -> None:
-        # Why: Polymarket drops idle connections unless it sees a text "PING".
+        # Polymarket drops idle connections unless it sees a text "PING".
         try:
             while True:
                 await asyncio.sleep(self.ping_interval_s)

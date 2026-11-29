@@ -20,3 +20,9 @@ reports/
 
 # kept local only, not published to GitHub
 CLAUDE.md
+
+# dashboard builds and HTML pages: kept local only
+dashboard_log/
+docs/DASHBOARD.md
+ops/dashboard_at.sh
+*.html

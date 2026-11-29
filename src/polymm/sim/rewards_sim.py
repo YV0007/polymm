@@ -26,7 +26,7 @@ from .inputs import PK
 
 def pools_for(data_root: Path, yes: list[str]) -> dict[str, tuple[float, float, float]]:
     """yes → (USD/day, max spread v in ¢, min size) from the latest reward-config snapshot.
-    Why the latest for every day: only the current configuration is published (stage 6)."""
+    The latest for every day: only the current configuration is published (stage 6)."""
     snaps = sorted((data_root / "reference" / "rewards").glob("dt=*/markets.parquet"))
     if not snaps:
         return {}
@@ -37,7 +37,7 @@ def pools_for(data_root: Path, yes: list[str]) -> dict[str, tuple[float, float, 
 def reward_usd(orders: pl.DataFrame, day_dir: Path, windows: pl.DataFrame, pools: dict, seed: int = 7,
                fills: pl.DataFrame | None = None, day_minutes: int = 1440) -> pl.DataFrame:
     """(yes, minutes, minutes_quoted, mean_share, reward_usd) for every pooled token.
-    Why the day's minutes as the denominator: a minute inside a data gap is a minute we were not
+    The day's minutes as the denominator: a minute inside a data gap is a minute we were not
     quoting (share 0), not a missing observation; only minutes whose rebuilt book failed the
     top-of-book check are dropped as missing (audit 3: 11-07 covered 882 of 1440 minutes, and
     averaging over the covered ones alone overstated rewards 1.6×)."""
@@ -50,7 +50,7 @@ def reward_usd(orders: pl.DataFrame, day_dir: Path, windows: pl.DataFrame, pools
     O = (orders.filter((pl.col("end") != 3) & pl.col("yes").is_in(yes))
          .select("yes", "seg", "oid", "t_arr", "t_end", "s", (pl.col("pk") / PK).alias("px"), "size")
          if orders.height else pl.DataFrame())
-    # Why fills by time: an order's resting size at a sampled second is its size minus what had
+    # Fills by time: an order's resting size at a sampled second is its size minus what had
     # filled BY then, not by its end (audit 7)
     Fq = (fills.select("yes", "seg", "oid", "t", "qty") if fills is not None and fills.height else
           pl.DataFrame(schema={"yes": pl.String, "seg": pl.Int64, "oid": pl.Int64, "t": pl.Int64, "qty": pl.Float64}))

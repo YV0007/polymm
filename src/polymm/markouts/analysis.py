@@ -20,7 +20,7 @@ SHORT = tuple(k for k in TAUS if k <= 60)  # the balanced panel: every fill has 
 
 
 def balanced(f: pl.DataFrame, ref: str) -> pl.DataFrame:
-    """Fills with h and every short-horizon markout present. Why: comparing M(1) on one set of
+    """Fills with h and every short-horizon markout present. Comparing M(1) on one set of
     fills with M(60) on a smaller set (the ones far enough from a window end) mixes the decay
     with a change of sample. Long horizons are reported on their own samples, flagged."""
     return f.filter(pl.all_horizontal([pl.col(f"h_{ref}").is_not_null()] + [pl.col(f"M{k}_{ref}").is_not_null() for k in SHORT]))
@@ -56,7 +56,7 @@ def tau_star(f_train: pl.DataFrame, min_fills: int = 2000, z: float = 2.0, defau
     M(30) − M(60) is. A family whose TOTAL decay h − M(60) is not significant, or with too few
     fills, gets `default` and is recorded as a fallback in `info` (its adverse selection, if any,
     is slower than 60 s).
-    Why cumulative and not "the last significant step" (v1 of this function): the SE grows with
+    Cumulative and not "the last significant step" (v1 of this function): the SE grows with
     τ, so single later steps rarely pass and τ* was pushed short even while the curve kept
     falling (audit 2026-11-08: 11-07 went M1 −0.39 → M60 −1.02). Testing what is still left to
     lose compares every τ with the same far end."""
@@ -239,7 +239,7 @@ def final_params(f: pl.DataFrame, tstar: dict[str, int], lam_rel: float = 0.01, 
 def decision_curve(p: pl.DataFrame, fracs=tuple(np.round(np.arange(0, 0.95, 0.05), 2))) -> pl.DataFrame:
     """Drop the fills each scorer likes least, keep the rest: what is the kept fills' realized edge?
     Ties (const) are broken at random, which is what 'no information' means.
-    Why rank within each held-out day: every day has its own walk-forward fit, so the
+    Ranked within each held-out day: every day has its own walk-forward fit, so the
     predictions of different days carry different intercepts (const was −0.05 on 11-07 and
     −0.19 on 11-08). Ranking the pooled days drops whole days by their intercept, which made
     the 'no information' line throw away the good day first (fixed 2026-11-09). A live rule
@@ -309,7 +309,7 @@ def gate(f: pl.DataFrame, p: pl.DataFrame, dates: list[str], tstar: dict[str, in
     selection, π = h̄ − ā(τ*) = M̄(τ*) > 0? Three tests, all scored on held-out days:
       1. unconditional, per family and day (does the average maker make money?)
       2. single ex-ante slices SELECTED on the training days (π − 2 SE > 0, n ≥ min_n), then
-         scored on the next day. Why select-then-confirm: ~50 slice values × 3 families × 2
+         scored on the next day. Select-then-confirm: ~50 slice values × 3 families × 2
          metrics means a few look positive by luck; only a slice that is selected on every fold
          AND positive at 95 % on every held-out day counts as confirmed.
       3. the fills a scorer keeps (predicted edge > 0), per held-out day
@@ -377,7 +377,7 @@ def verdict(G: dict, tstar: dict[str, int], test_days: list[str], fallback: set[
     and at 60 s, without the rebate; GO (rebate-dependent) if only with it; INCONCLUSIVE if τ* is a
     fallback (no measurable decay inside 60 s, so a ≤ 60 s markout cannot see this family's
     adverse selection); else NO-GO. Overall = best family.
-    Why also 60 s at 95 % (v1 used a 60 s point estimate): when τ* is short, M(τ*) is mostly the
+    Also 60 s at 95 % (v1 used a 60 s point estimate): when τ* is short, M(τ*) is mostly the
     half-spread; a selection only counts if it still pays once the price has had a minute to move."""
     fallback = fallback if fallback is not None else {f for f in FAMS if tstar.get(f) == 60}
     why, fam_v = [], {}
@@ -404,7 +404,7 @@ def verdict(G: dict, tstar: dict[str, int], test_days: list[str], fallback: set[
                 why += [f"[{label}] {h}" for h in hits]
                 break
         if fam in fallback:
-            # Why INCONCLUSIVE even when a slice passes: with no measurable decay inside 60 s the
+            # INCONCLUSIVE even when a slice passes: with no measurable decay inside 60 s the
             # 60 s markout is mostly the half-spread itself; this family's adverse selection (if
             # any) arrives over minutes to hours, which the short-horizon gate cannot see.
             why.append(f"[{fam} → INCONCLUSIVE] no significant decay inside 60 s on the training day (τ* is a fallback); "

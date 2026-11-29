@@ -14,7 +14,7 @@ Z = ["0-0.3", "0.3-0.7", "0.7-1.2", "1.2-2"]                                    
 H = np.array([0.1, 0.25, 0.5, 1, 2, 5, 30, 60])
 
 # ---- a synthetic "truth" and W windows of sums per cell --------------------------------------------
-# Why synthetic here: the real sums file is step 0's output; the card is about reading it, so the shape is
+# Synthetic here: the real sums file is step 0's output; the card is about reading it, so the shape is
 # enough. Amplitude A(τ,|z|): ≈1 in the body, 1.6 in minute 13; speed: half-life 300 ms body, 150 ms minute 13.
 A = np.array([[0.9, 0.95, 1.0, 1.0, 1.0, 1.6, 1.3]]).T * np.array([[1.0, 1.0, 0.9, 0.7]])   # τ × |z|
 HL = np.array([0.4, 0.3, 0.3, 0.3, 0.3, 0.15, 0.2])                                        # s, by τ
@@ -27,7 +27,7 @@ def sums(a, hl, n):
     G = a * (1 - np.exp(-np.log(2) * H / hl))                      # the response curve of this cell
     out = []
     for _ in range(W):
-        # Why a per-window shock: rows inside one 15-min window share a regime, so the true G wobbles between
+        # A per-window shock: rows inside one 15-min window share a regime, so the true G wobbles between
         # windows. That is the dependence that breaks the i.i.d. √n and is what the block SE must see.
         Gw = G * (1 + REGIME * rng.normal())
         f = rng.normal(size=n)

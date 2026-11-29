@@ -14,9 +14,9 @@ plus, for SCORING only (never fed to a model): the mid τ seconds later inside t
 clean window, τ ∈ {1, 5, 30, 60}, and two oracle spot prices (zero-latency S, S one
 second ahead) used to bound what a faster feed could be worth.
 
-Why a 1 s grid, not every event: all horizons are ≥ 1 s, and a regular grid weights
+A 1 s grid, not every event: all horizons are ≥ 1 s, and a regular grid weights
 time, not activity (a burst of 50 deltas in one second is one observation of the state).
-Why strict windows: [t_start, last_verified] is the part of each window a REST or WS
+Strict windows: [t_start, last_verified] is the part of each window a REST or WS
 snapshot confirmed. Knowing a window was clean is hindsight, but it only decides which
 seconds are scored, not what any model sees.
 """
@@ -50,7 +50,7 @@ def day_bounds(date: str) -> tuple[int, int]:
 
 
 def _dates_between(s0: int, s1: int) -> list[str]:
-    """Every UTC date touched by [s0, s1). Why not just the two ends: a range from the evening
+    """Every UTC date touched by [s0, s1). Not just the two ends: a range from the evening
     before to the morning after spans three dates, and the middle one is the day itself
     (that bug once fed a whole day a stale Binance price)."""
     return [datetime.fromtimestamp(d, tz=timezone.utc).strftime("%Y-%m-%d") for d in range(s0 - s0 % 86400, s1, 86400)]
@@ -67,7 +67,7 @@ def _live_quotes(spot_root: Path, s0: int, s1: int) -> pl.DataFrame:
 
 
 def _hist_trades(spot_root: Path, s0: int, s1: int, latency_ms: float) -> pl.DataFrame:
-    """History trades on the exchange clock. Why shift by the measured latency: on the
+    """History trades on the exchange clock, shifted by the measured latency: on the
     server, a trade arrives a median 129 ms after its exchange time (Tokyo → Falkenstein);
     without the shift a history day would see Binance earlier than any live day can."""
     dates = _dates_between(s0, s1)
@@ -137,9 +137,9 @@ def _tob_last_per_second(day_dir: Path, assets: list[str]) -> pl.DataFrame:
     """The replayed top of book, reduced to the last valid update per (token, second in which it
     becomes visible on the 1 s grid, ⌈ts⌉).
 
-    Why (D-035): a day has 40–65 M updates, 4–8 GB in memory with the token id as text (11-06
+    D-035: a day has 40–65 M updates, 4–8 GB in memory with the token id as text (11-06
     alone peaked at 5.2 GB here), but the as-of join in `book_grid` only ever picks the LAST
-    update at or before each whole second, so every other update is dead weight. Why one hour
+    update at or before each whole second, so every other update is dead weight. One hour
     folder at a time: then only one hour of raw updates (~2–3 M rows) is ever in memory.
     Exact: the latest update ≤ t is the latest of its ⌈ts⌉ bucket, and keeping each folder's
     own latest per bucket keeps it (a bucket split across two folders just keeps two rows)."""
@@ -179,7 +179,7 @@ def book_grid(day_dir: Path, date: str, assets: list[str]) -> pl.DataFrame:
     tob = _tob_last_per_second(day_dir, assets)
     g = g.join_asof(tob, left_on="t", right_on="tob_ts", by="asset_id", strategy="backward")
     g = g.filter(pl.col("mid").is_not_null()).sort("wid", "sec")
-    # future mids inside the same window. Why a join, not a shift: seconds with a one-sided
+    # future mids inside the same window. A join, not a shift: seconds with a one-sided
     # book (no mid) are dropped above, so row k ahead is not always k seconds ahead.
     m = g.select("wid", "sec", "mid")
     for k in TAUS:
@@ -194,7 +194,7 @@ def window_spot_features(r15: pl.DataFrame, sp: pl.DataFrame) -> pl.DataFrame:
     """Per 15-minute market and second, the BTC quantities that depend on the window.
 
     A_known, A_known_zero: inside the last 60 s, the mean of S over [T−60, t] (the part of
-        the settlement average already fixed); null before. Why: settlement is the 60 s
+        the settlement average already fixed); null before. Settlement is the 60 s
         average ending at T, so with τ < 60 s left, (60−τ)/60 of it is history, not risk.
     Oracles (use the future; scoring only):
         rv30_s    realized σ per √s over the window from 30 s returns (the signature plot
@@ -233,7 +233,7 @@ def window_spot_features(r15: pl.DataFrame, sp: pl.DataFrame) -> pl.DataFrame:
 def build_inputs(date: str, day_dir: Path, spot_root: Path, ref: pl.DataFrame, latency_ms: float) -> pl.DataFrame:
     d0, d1 = day_bounds(date)
     r = ref.filter(pl.col("yes_asset").is_not_null())
-    # Why: a ladder or Fed market is live for days; a 15-minute market only matters from its
+    # A ladder or Fed market is live for days; a 15-minute market only matters from its
     # window start (before that its strike is not even known) to its end.
     r = r.filter(((pl.col("family") == "btc_15m") & (pl.col("t_end_s") > d0) & (pl.col("t_start_s") < d1))
                  | ((pl.col("family") != "btc_15m") & (pl.col("t_end_s") > d0)))
@@ -269,7 +269,7 @@ def build_inputs(date: str, day_dir: Path, spot_root: Path, ref: pl.DataFrame, l
         pl.lit(date).alias("date"),
         (pl.col("t_end_s") - pl.col("sec")).cast(pl.Float64).alias("tau"),
         pl.when(pl.col("family") == "btc_15m").then((pl.col("sec") - pl.col("t_start_s")) // 60).otherwise(None).alias("minute"),
-        # Why cluster per 15m window but per market-hour elsewhere: one 15m window is one BTC
+        # Cluster per 15m window but per market-hour elsewhere: one 15m window is one BTC
         # path; a ladder market lives two days, so an hour is the unit of near-independence.
         pl.when(pl.col("family") == "btc_15m").then(pl.col("condition_id"))
           .otherwise(pl.col("condition_id") + "|" + (pl.col("sec") // 3600).cast(pl.String)).alias("cluster"),

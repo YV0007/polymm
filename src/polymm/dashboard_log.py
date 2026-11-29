@@ -1,21 +1,18 @@
-"""The dashboard's memory: every build is kept in git, with a readable list of what changed.
+"""The dashboard's history: every build is kept locally, with a readable list of what changed.
 
 `polymm dashboard` calls `record()` after it has gathered the numbers. It compares the new
-build with the previous one and writes, into the tracked folder `dashboard_log/`:
+build with the previous one and writes, into the local folder `dashboard_log/` (not in git):
 
     dashboard_data.json   the full build (the exact file the page reads)
     history.json          the headline figures once per data day (the old reports/dashboard/history.json)
     changes.jsonl         one line per build that changed something: {at, commit, data_through, items}
     CHANGELOG.md          the same, newest first, for reading on GitHub or in the editor
 
-Why git and not the artifact: the page shows only the current numbers (old ones are replaced,
-on purpose), but a result that was replaced must still be recoverable. Committing the build
-each time makes every past dashboard one command away:
+The page shows only the current numbers (old ones are replaced, on purpose), but a result
+that was replaced must still be recoverable, so each build is written out before it replaces
+the previous one.
 
-    git log --oneline -- dashboard_log/dashboard_data.json
-    git show <rev>:dashboard_log/dashboard_data.json > /tmp/old.json     # then upload to look at it
-
-Why a diff in words: a 400 kB JSON diff is unreadable; "fv-run-gap: vs Kalman 1 s −0.047 → −0.031"
+A diff in words: a 400 kB JSON diff is unreadable; "fv-run-gap: vs Kalman 1 s −0.047 → −0.031"
 is what a reviewer wants to see each morning, and the page shows the same list on its Latest tab.
 """
 from __future__ import annotations
@@ -27,7 +24,7 @@ from pathlib import Path
 LOG_DIR = "dashboard_log"
 KEEP_ON_PAGE = 60   # change entries shipped to the page; the full list stays in changes.jsonl
 MAX_ITEMS = 40      # per entry, so one noisy build can't flood the log
-# Why skip these: they change on every build and say nothing a reviewer needs (the data date has its own line).
+# Skipped: they change on every build and say nothing a reviewer needs (the data date has its own line).
 _VOLATILE = {"generated_at", "commit", "data_through", "days_recorded", "gb_recorded", "book_rows_m", "fair_test_days",
              "headline", "headline_card", "headline_title", "headline_as_of", "headline_decision",
              "last_decision", "last_decision_date", "checks_total"}  # a new decision has its own line
@@ -43,7 +40,7 @@ def decisions(path: Path) -> list[dict]:
             cur = {"id": m[1], "date": m[2], "title": m[3].strip(), "status": ""}
             out.append(cur)
         elif cur and (m := re.match(r"^- \*\*Status:\*\*\s*(.*)$", line)):
-            # Why only the first word(s) before ';' or '.': the rest is commentary; the page shows a chip.
+            # Only the first word(s) before ';' or '.': the rest is commentary; the page shows a chip.
             cur["status"] = re.split(r"[;.(]", m[1].strip(), maxsplit=1)[0].strip()
     return sorted(out, key=lambda d: int(d["id"][2:]), reverse=True)
 
@@ -72,7 +69,7 @@ def _f(v) -> str:
 
 def _changed(a, b) -> bool:
     if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
-        # Why a relative tolerance: rounding noise from re-reading the same report must not log a change.
+        # A relative tolerance: rounding noise from re-reading the same report must not log a change.
         return abs(a - b) > 1e-9 + 1e-4 * max(abs(a), abs(b))
     return a != b
 
@@ -89,7 +86,7 @@ def diff(prev: dict | None, new: dict) -> list[str]:
     # decisions
     d0 = {d["id"]: d for d in prev.get("decisions", [])}
     if "decisions" not in prev and new.get("decisions"):
-        # Why one line: the first build with a decision list would otherwise log all 60 as "new".
+        # One line: the first build with a decision list would otherwise log all 60 as "new".
         ds = new["decisions"]
         items.append(f"Decision list added to the dashboard: {ds[-1]['id']} … {ds[0]['id']} ({len(ds)} decisions).")
         d0 = {d["id"]: d for d in ds}
@@ -132,15 +129,14 @@ def diff(prev: dict | None, new: dict) -> list[str]:
         elif c["check"] not in ch0 and not c.get("ok"):
             items.append(f"New check FAILING: {c['check']} ({c.get('result')})")
     if len(items) > MAX_ITEMS:
-        items = items[:MAX_ITEMS] + [f"… and {len(items) - MAX_ITEMS} more (see the git diff of dashboard_log/dashboard_data.json)"]
+        items = items[:MAX_ITEMS] + [f"… and {len(items) - MAX_ITEMS} more (see dashboard_log/dashboard_data.json)"]
     return items
 
 
 def _markdown(entries: list[dict]) -> str:
     lines = ["# Dashboard change log", "",
              "Written by `polymm dashboard` (src/polymm/dashboard_log.py); one entry per build that changed something, newest first.",
-             "Every build is committed as `dashboard_log/dashboard_data.json`; to see an old one: "
-             "`git log --oneline -- dashboard_log/dashboard_data.json`, then `ops/dashboard_at.sh <rev>`.", ""]
+             "Every build replaces `dashboard_log/dashboard_data.json`; the entries below list what changed.", ""]
     for e in reversed(entries):
         lines += [f"## {e['at']} · data through {e.get('data_through')} · code {e.get('commit')}", ""]
         lines += [f"- {i}" for i in e["items"]] + [""]
@@ -165,7 +161,7 @@ def record(repo: Path, data: dict, prev: dict | None) -> list[dict]:
 
 def store(repo: Path, data: dict) -> None:
     """Keep the exact file the page reads, pretty enough for a line-based git diff.
-    Why indent=1 with sorted keys: one value per line, stable order, so `git diff` shows the
+    indent=1 with sorted keys: one value per line, stable order, so a line diff shows the
     numbers that moved instead of one 400 kB changed line."""
     p = repo / LOG_DIR / "dashboard_data.json"
     tmp = p.with_suffix(".tmp")

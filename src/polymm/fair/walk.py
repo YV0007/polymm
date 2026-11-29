@@ -36,8 +36,8 @@ from .run import FEATS, FL, apply_params, candidates, fit_params
 
 log = logging.getLogger(__name__)
 
-# Columns only needed to BUILD the candidates (raw book, spot plumbing, oracle inputs). Why drop
-# them right after `candidates`: they are ~30 % of a day's memory and nothing downstream reads
+# Columns only needed to BUILD the candidates (raw book, spot plumbing, oracle inputs). Dropped
+# right after `candidates`: they are ~30 % of a day's memory and nothing downstream reads
 # them (fair.parquet, scoring, markouts and sim keep none of them).
 BUILD_ONLY = ["wid", "t", "tob_ts", "bid", "ask", "bid_sz", "ask_sz", "spread", "mid_f1", "mid_f5", "mid_f30", "mid_f60",
               "final_price", "S_ts", "S_age_s", "S_src", "S60", "S_zero", "S_lead1", "S60_start", "A_known_zero", "rv30_s",
@@ -70,12 +70,12 @@ class FitStore:
                 f"x_mid_f{self.fit_tau}", *sorted({f for fs in FEATS.values() for f in fs})]
 
     def add(self, date: str, g: pl.DataFrame) -> None:
-        # Why exactly these rows: fit_params anchors and blends only BTC rows with a finite model
-        # (ladder: active books only). Why all of a row's seconds, even those without a future
+        # Exactly these rows: fit_params anchors and blends only BTC rows with a finite model
+        # (ladder: active books only). All of a row's seconds are kept, even those without a future
         # mid: the anchor's EWMA runs through them, so dropping them would change the fit.
         keep = g.filter(pl.col("family").is_in(list(FEATS)) & pl.col("x_model").is_finite()
                         & ((pl.col("family") != FL) | pl.col("active")))
-        # Why Categorical: the 78-digit token id as text is ~90 bytes a row, as a category 4.
+        # Categorical: the 78-digit token id as text is ~90 bytes a row, as a category 4.
         # It sorts by the text (checked), so add_anchor's row order is unchanged.
         self.rows.append(keep.select(self.cols()).with_columns(pl.col("asset_id").cast(pl.Categorical)))
         self.st.append(stoikov_sums(g))
@@ -97,7 +97,7 @@ def walk_forward(dates: list[str], fair_root: Path, spot_root: Path, fit_tau: in
                "self" = it is fitted on itself (markouts and sim need a series for every day).
     Returns the store with all days, for a final fit (`store.fit()`).
 
-    Why a callback and not a list of days: the caller's work on day d (write a file, score it)
+    A callback and not a list of days: the caller's work on day d (write a file, score it)
     ends when the callback returns, so nothing keeps day d's 1–2 GB alive while d+1 is built."""
     ref = ref if ref is not None else pl.read_parquet(fair_root / "reference" / "markets_ref.parquet")
     latency_ms = latency_ms if latency_ms is not None else measure_latency_ms(spot_root)
@@ -118,5 +118,5 @@ def walk_forward(dates: list[str], fair_root: Path, spot_root: Path, fit_tau: in
             store.add(d, g)
         log.info("walk-forward %s: params from %s; %d rows; fit store %.0f MB", d, train, g.height, store.nbytes() / 2**20)
         on_day(Day(d, g, fair, params, train, mono, fed, checks))
-        del g, fair  # Why: free the day before the next build_inputs, not after it
+        del g, fair  # Free the day before the next build_inputs, not after it
     return store

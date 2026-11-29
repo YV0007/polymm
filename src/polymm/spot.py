@@ -5,7 +5,7 @@ Three pieces, all small:
   SpotParser      bookTicker / trade messages -> `spot_quotes` / `spot_trades` rows
   backfill_spot   daily history zips from data.binance.vision -> Parquet
 
-Why Binance and not the resolution oracle: the BTC 15m markets resolve on a
+Binance and not the resolution oracle: the BTC 15m markets resolve on a
 Chainlink BTC/USD 60 s TWAP (paid stream, $150+/month, no free tier); the daily
 ladder resolves on Binance BTC/USDT 1-minute closes. Binance is free, public,
 and is where the price is *discovered*; the Chainlink TWAP is derived from
@@ -50,7 +50,7 @@ class BinanceSource:
     def __init__(self, url: str, queue: asyncio.Queue, symbols: list[str], streams: list[str]):
         self.queue = queue
         names = [f"{s.lower()}@{st}" for s in symbols for st in streams]
-        # Why the combined-stream URL: one connection carries all streams and each
+        # The combined-stream URL: one connection carries all streams and each
         # frame is wrapped as {"stream": name, "data": payload}, so the parser knows
         # which stream a message came from without guessing from its fields.
         self.url = f"{url.rstrip('/')}/stream?streams={'/'.join(names)}"
@@ -66,7 +66,7 @@ class BinanceSource:
         backoff = 1.0
         while not self._stop.is_set():
             try:
-                # Why default ping settings: Binance pings us every 20 s and the
+                # Default ping settings: Binance pings us every 20 s and the
                 # library pongs automatically; our own 20 s pings (0.05 msg/s) are far
                 # below the 5 msg/s limit and detect a dead connection in 40 s.
                 async with connect(self.url, open_timeout=20, max_queue=4096) as ws:
@@ -79,7 +79,7 @@ class BinanceSource:
                         if isinstance(raw, bytes):
                             raw = raw.decode()
                         await self.queue.put((ts, self.conn_id, raw))
-                # Why not an error: Binance closes every connection at the 24 h mark.
+                # Not an error: Binance closes every connection at the 24 h mark.
                 log.info("binance connection closed by server (conn_id=%d); reconnecting", self.conn_id)
             except asyncio.CancelledError:
                 raise
@@ -164,7 +164,7 @@ def backfill_spot(cfg: Config, symbol: str, date: str, kind: str = "trades") -> 
         return out
     name = f"{symbol}-{kind}-{date}.zip"
     url = f"{cfg.spot.history_base}/{kind}/{symbol}/{name}"
-    # Why a separate raw dir: downloads are untrusted input; they are read as data
+    # A separate raw dir: downloads are untrusted input; they are read as data
     # only (zip -> csv -> parquet) and kept so a parse bug can be fixed offline.
     raw_dir = cfg.data_dir / "backfill" / "binance_raw"
     zp = raw_dir / name
@@ -187,13 +187,13 @@ def backfill_spot(cfg: Config, symbol: str, date: str, kind: str = "trades") -> 
     with zipfile.ZipFile(zp) as z:
         csv = z.read(z.namelist()[0])
     cols = _TRADE_COLS if kind == "trades" else _AGG_COLS
-    # Why sniff the header: Binance added header rows to some datasets in 2024;
+    # The header is sniffed: Binance added header rows to some datasets in 2024;
     # a data row always starts with a digit (the trade id).
     has_header = not csv[:1].isdigit()
     df = pl.read_csv(io.BytesIO(csv), has_header=has_header, new_columns=cols if not has_header else None)
     if has_header:
         df.columns = cols
-    # Why detect the unit: timestamps are microseconds from 2025-01-01, milliseconds before.
+    # The unit is detected: timestamps are microseconds from 2025-01-01, milliseconds before.
     t = df["time"].cast(pl.Int64)
     ts_us = t if t.max() > 10**14 else t * 1000
     df = (

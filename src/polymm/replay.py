@@ -51,8 +51,8 @@ _SIDE_I = {"BUY": 0, "SELL": 1}
 SNAPSHOT_TYPES = ("snapshot_ws", "snapshot_rest")
 
 # ---- derived table schemas ------------------------------------------------------
-# Why here and not records.py: records.py is the recorder's (another session is
-# editing it); the derived layer is owned by replay.
+# Here and not records.py: records.py is the recorder's (it was being edited in
+# parallel); the derived layer is owned by replay.
 
 TOB = pa.schema(
     [
@@ -77,7 +77,7 @@ def _depth_schema(n: int) -> pa.Schema:
     """Wide layout: one row per (grid instant, asset). bid_px_k / ask_px_k is the
     k-th best price (k = 1 is best), bid_cum_k / ask_cum_k the CUMULATIVE size
     from the best level through level k; level k's own size = cum_k - cum_{k-1}.
-    Missing levels are null. Why wide: `select asset_id, bid_cum_3 from depth_1s`
+    Missing levels are null. Wide: `select asset_id, bid_cum_3 from depth_1s`
     is what every depth question looks like; a long layout needs a pivot first."""
     cols = [("ts_recv_ns", pa.int64()), ("asset_id", pa.string()), ("valid", pa.bool_()),
             ("n_bid_levels", pa.int32()), ("n_ask_levels", pa.int32())]
@@ -156,7 +156,7 @@ _EVENT_COLUMNS = ["ts_recv_ns", "ts_exch_ms", "asset_id", "condition_id", "event
 class Reconnects:
     """Reconnect instants of one chunk, by scope.
 
-    Why scopes (D-022): with one WS connection per market family, a break of one
+    Scopes (D-022): with one WS connection per market family, a break of one
     connection only makes the books it carried stale. The recorder writes such a
     break as one `reconnect` row per market (condition_id set); a row with
     condition_id "" (all data before D-022) still means every book."""
@@ -234,13 +234,13 @@ def load_market_index(data_dir: Path) -> MarketIndex:
     idx = MarketIndex()
     if not files:
         return idx
-    # Why diagonal concat: `outcome_index` was added on 2026-11-07; older files lack it.
+    # Diagonal concat: `outcome_index` was added on 2026-11-07; older files lack it.
     cols = ["asset_id", "condition_id", "family", "outcome", "outcome_index"]
     df = pl.concat([pl.read_parquet(f).select([c for c in cols if c in pl.read_parquet_schema(f)]) for f in files],
                    how="diagonal_relaxed")
     if "outcome_index" not in df.columns:
         df = df.with_columns(pl.lit(None, dtype=pl.Int32).alias("outcome_index"))
-    # Why: `outcome_index` exists only from 2026-11-07 (A1). Before that, Yes/Up is
+    # `outcome_index` exists only from 2026-11-07 (A1). Before that, Yes/Up is
     # outcome 0 by Polymarket convention (clobTokenIds order), No/Down is 1.
     df = df.with_columns(
         pl.when(pl.col("outcome_index").is_not_null()).then(pl.col("outcome_index"))
@@ -275,7 +275,7 @@ def _dates_covering(t0: int, t1: int) -> list[str]:
 def scan_files(data_dir: Path, table: str, t0: int, t1: int, layer: str = "events") -> list[FileSpan]:
     """Files of `table` holding any row with t0 <= ts_recv_ns < t1, in write order.
 
-    Why Parquet statistics instead of the dt=/hour= partition: the partition is
+    Parquet statistics instead of the dt=/hour= partition: the partition is
     the hour of a flush's first row; after a laptop sleep a file in hour=00 held
     rows from 01:29. Reading min/max from the footer costs ~0.4 ms per file."""
     spans: list[FileSpan] = []
@@ -306,7 +306,7 @@ def read_events(spans: list[FileSpan], t0: int, t1: int, assets: set[str] | None
                 columns: list[str] | None = None) -> pl.DataFrame:
     """Rows with t0 <= ts < t1 from `spans`, in replay order.
 
-    Why a stable sort on ts_recv_ns only: rows of one frame share ts_recv_ns and
+    A stable sort on ts_recv_ns only: rows of one frame share ts_recv_ns and
     their file order is the message order (bids before asks in a snapshot, the
     price_changes list order in a delta), which must survive."""
     columns = columns or _EVENT_COLUMNS
@@ -338,7 +338,7 @@ class _PendingRest:
 def _fingerprint(bids: dict, asks: dict) -> int:
     """Order-independent fingerprint of the level set: XOR of per-level hashes.
 
-    Why XOR: a delta then costs O(1) (remove the old term, add the new one) and a
+    XOR: a delta then costs O(1) (remove the old term, add the new one) and a
     book that returns to an earlier state returns to the same value, so one
     integer per event is enough to ask "did the stream ever pass through the
     REST book's state?". Float hashes are deterministic across processes; the
@@ -561,7 +561,7 @@ class Replayer:
         n = len(rb) + len(ra)
         in_window = a.initialised and not a.stale
         if not in_window:
-            # Why: a REST book is a full book; after a reconnect (or before the
+            # A REST book is a full book; after a reconnect (or before the
             # first WS snapshot) it is as good a starting point as a WS snapshot.
             self._apply_snapshot(a, ts, "snapshot_rest", bids, asks, hash_, ts_exch)
             self._record_check(a, ts, False, True, "init", 0, n, 0, "book not initialised or stale: used as anchor")
@@ -614,7 +614,7 @@ class Replayer:
         self._record_check(a, p.ts, True, False, "gap", 0, p.n_levels, n_diff, reason)
         a.close_window(p.ts, "rest_gap")
         # Resync: REST book, then re-apply the deltas since just before the REST
-        # read. Why re-apply: deltas are absolute level sizes, so applying one the
+        # read. Re-applied: deltas are absolute level sizes, so applying one the
         # REST book already reflects is harmless, and applying the ones it does not
         # yet reflect brings us to the present. Covers REST both behind and ahead.
         self._apply_snapshot(a, now, "rest_resync", list(p.bids.items()), list(p.asks.items()), p.hash, 0)
@@ -649,7 +649,7 @@ class Replayer:
         """Mark one book stale from `ts` until its next snapshot. Idempotent per
         (asset, reconnect): each market's loop and `_finish_chunk` may both see it.
 
-        Why the idle rule (D-021): a token with no event for longer than
+        The idle rule (D-021): a token with no event for longer than
         `grid_max_idle_s` before the reconnect is not subscribed any more (a
         subscribed token gets a REST anchor at least every 5-10 min), so it gets no
         `reconnect` row in `tob` and its window ends at its last event, not at
@@ -805,8 +805,8 @@ class Replayer:
             self._grid_catch_up(a, ts)
 
     def _ws_snapshot(self, a: _Asset, ts: int, bids: list, asks: list, hash_: str, ts_exch: int) -> None:
-        """Apply a WS `book` snapshot; first use it as a witness. Why also cut
-        windows here: a delta dropped between two REST polls can be healed by a
+        """Apply a WS `book` snapshot; first use it as a witness. Windows are also cut
+        here: a delta dropped between two REST polls can be healed by a
         spontaneous WS snapshot before the poller ever sees it. The REST check
         would then report a clean hour while a stretch of it was wrong."""
         if a.initialised and not a.stale:
@@ -826,7 +826,7 @@ class Replayer:
                     nd = sum(1 for k, v in sb.items() if a.book.bids.get(k) != v) + sum(1 for k in a.book.bids if k not in sb) \
                         + sum(1 for k, v in sa.items() if a.book.asks.get(k) != v) + sum(1 for k in a.book.asks if k not in sa)
                     self.ws_mismatches.append((ts, a.asset_id, a.family, len(sb) + len(sa), nd))
-                    # Why end at the last applied event: on 2026-11-06 every such
+                    # Ended at the last applied event: on 2026-11-06 every such
                     # mismatch sat in a burst of `book` snapshots for all tokens after
                     # ~9 s of stream silence (a stall whose deltas never arrived). The
                     # book was last known good when its last delta landed.
@@ -905,7 +905,7 @@ class Replayer:
                          self.stats["rows"], el, self.stats["rows"] / el / 1e3 if el else 0)
             c0 = c1
         for a in self.assets.values():
-            # Why last_event_ts, not t1: a token unsubscribed hours earlier is not
+            # last_event_ts, not t1: a token unsubscribed hours earlier is not
             # a book anybody recorded until the end of the window (D-021).
             a.close_window(a.last_event_ts, "end")
         if self.want["clean_windows"]:
@@ -922,7 +922,7 @@ class Replayer:
     def _label_events(self, tspans: list[FileSpan], c0: int, c1: int) -> None:
         """Label the chunk's deltas; fills are found trade -> delta (D-020).
 
-        Why trade -> delta and not delta -> trade: a trade explains ONE level
+        Trade -> delta and not delta -> trade: a trade explains ONE level
         decrease, but many decreases happen near a trade (quotes pulled across the
         book), so the earlier nearest-trade-per-delta rule tagged 11 fill rows per
         trade. Each trade now picks at most one delta per token: among the size
@@ -947,7 +947,7 @@ class Replayer:
                          c0 - LW, c1 + LW, None, ["ts_recv_ns", "asset_id", "price", "size", "side"])
         matched = None
         if tr.height:
-            # Why both own and mirrored trades: a trade is stored once, on the token the
+            # Both own and mirrored trades: a trade is stored once, on the token the
             # taker traded. A taker BUY on YES at p consumes the YES ask at p, which is
             # the NO bid at 1-p: the sibling's delta needs the mirrored trade to be
             # recognised as a fill.
@@ -963,7 +963,7 @@ class Replayer:
                 (pl.col("ts_recv_ns") // LW).alias("_b"),
             ).rename({"ts_recv_ns": "trade_ts_recv_ns", "size": "trade_size"}) \
                 .select("trade_ts_recv_ns", "asset_id", "side", "_px", "_b", "trade_size").with_row_index("_k")
-            # Why time buckets: candidates are "same token, side, price, within +-LW".
+            # Time buckets: candidates are "same token, side, price, within +-LW".
             # An equi-join on (token, side, price, LW-bucket) with the key duplicated
             # into the neighbouring buckets finds them all without a range join.
             keys3 = pl.concat([keys.with_columns((pl.col("_b") + d).alias("_b")) for d in (-1, 0, 1)])
@@ -1072,7 +1072,7 @@ def iter_books(data_dir: Path, asset_id: str, t0: int, t1: int, index: MarketInd
             out.append(BookAt(ts, a.book, a.valid, et))
 
     rp._on_event = on_event
-    # Why run chunk by chunk here: the engine is a batch driver; yielding from
+    # Run chunk by chunk here: the engine is a batch driver; yielding from
     # inside its loop would need a thread. Collecting per chunk keeps memory
     # bounded to one chunk of events for one asset.
     step = chunk_s * NS

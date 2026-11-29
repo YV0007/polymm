@@ -9,14 +9,14 @@ capital:
     share           Q_min^us / (Q_min^us + Σ Q_min^others), others bracketed low / central / high
     gross yield     at a FIXED capital K (1k and 10k USD): q = K / capital per share,
                     reward = pool × q·k / (q·k + Σ Q_min^others), yield = reward / K per day.
-                    Why fixed capital, not the minimum size: at the minimum size a tiny pool with no
+                    Fixed capital, not the minimum size: at the minimum size a tiny pool with no
                     competition shows hundreds of % a day on a few USD; at a fixed K a small or
                     crowded pool saturates exactly as it would for us.
     capacity        the capital at which our share would reach 25 %: beyond it we compete with
                     ourselves for the pool
     jumpiness       mean |Δ adjusted mid| between consecutive snapshots (¢ per 10 min)
 
-Why gross: adverse selection can only be measured where we record the full book (stage 5); the Fed
+Gross: adverse selection can only be measured where we record the full book (stage 5); the Fed
 check in R3/R4 shows its size where we can. The screen ranks where to look, not what we would earn.
 """
 from __future__ import annotations
@@ -53,7 +53,7 @@ def standard_quote(S: pl.DataFrame, M: pl.DataFrame) -> pl.DataFrame:
         bq = bp[bs >= ms]
         aq = ap[as_ >= ms]
         tick = float(r.get("tick") or 0.01)
-        # Why fall back to the sample's best prices: the sampler keeps only levels within v + 1¢ of
+        # Fallback to the sample's best prices: the sampler keeps only levels within v + 1¢ of
         # the mid, so a qualifying best beyond that is not in the arrays; it would score nothing
         # anyway, and the step-in below handles it (v1 dropped these markets: 2,915 of them)
         bb = bq.max() if len(bq) else (r.get("best_bid") if r.get("best_bid") is not None else mid - 1.0)
@@ -67,7 +67,7 @@ def standard_quote(S: pl.DataFrame, M: pl.DataFrame) -> pl.DataFrame:
         if sa >= v:
             pa = np.ceil((mid + v / 200) / tick - 1e-9) * tick
             sa = (pa - mid) * 100
-        # Why recompute the mid and the competition: a step-in order (≥ min size) moves the
+        # The mid and the competition are recomputed: a step-in order (≥ min size) moves the
         # size-cutoff mid, and one-sided step-ins move it most (audit 6b; score.py does the same)
         big = max(ms, 1.0)
         nbp, nbs = (np.append(bp, pb), np.append(bs, big)) if pb != bb else (bp, bs)
@@ -119,7 +119,7 @@ def screen(data_root: Path, day: str | None = None) -> tuple[pl.DataFrame, pl.Da
         (~pl.col("mid").is_between(0.10, 0.90)).alias("two_sided_only"),
         # the daily payout floor is 1 USD: a market paying less at our size pays nothing (audit 6f)
         (pl.col("yield1k_central") * 1000 < 1.0).alias("below_floor_1k"))
-    # Why ranked only on markets ≥ 1 day from resolution: a market resolving today is nearly
+    # Ranked only on markets ≥ 1 day from resolution: a market resolving today is nearly
     # decided, every fill is informed, and its thin last-day competition inflates the yield.
     per = per.with_columns((pl.col("days_to_end") >= 1).alias("rankable"))
     R = per.filter(pl.col("rankable"))
@@ -137,7 +137,7 @@ def screen(data_root: Path, day: str | None = None) -> tuple[pl.DataFrame, pl.Da
     info = {"day": day, "snapshots": int(S["snap_at"].n_unique()), "markets_sampled": int(per.height),
             "markets_live": int(M.filter(pl.col("rate_per_day") > 0).height), "pool_usd_day": round(float(M["rate_per_day"].sum()), 1),
             "markets_rankable": int(R.height), "pool_rankable_usd_day": round(float(R["rate_per_day"].sum()), 1)}
-    # Why count the drop-outs: a market with no qualifying two-sided book is either dead or one
+    # The drop-outs are counted: a market with no qualifying two-sided book is either dead or one
     # where a single quoter would own the pool; say how many and how much they pay (audit 6d)
     live = M.filter(pl.col("rate_per_day") > 0)
     sampled_tokens = set(S["yes_token"].to_list())

@@ -34,7 +34,7 @@ def jumps(bn: pl.DataFrame, thr: float) -> pl.DataFrame:
     """Threshold crossings of the 1 s move, first tick only, 3 s refractory."""
     b = bn.rename({"ts_exch_us": "t", "price": "S"}).sort("t")
     prev = b.select((pl.col("t") - 1_000_000).alias("t"), pl.col("S").alias("S_prev")).sort("t")
-    # Why asof on the shifted time: S_prev = last price at or before t - 1 s, i.e. the 1 s backward move of every tick
+    # Asof on the shifted time: S_prev = last price at or before t - 1 s, i.e. the 1 s backward move of every tick
     q = b.select(pl.col("t"), (pl.col("t") - 1_000_000).alias("_k")).sort("_k").join_asof(
         bn.rename({"ts_exch_us": "_k", "price": "S_prev"}).sort("_k"), on="_k", strategy="backward").sort("t")
     b = b.join(q.select("t", "S_prev"), on="t", how="left")
@@ -44,7 +44,7 @@ def jumps(bn: pl.DataFrame, thr: float) -> pl.DataFrame:
     t = c["t"].to_numpy()
     keep = np.zeros(len(t), dtype=bool)
     last = -10**18
-    for i, ti in enumerate(t):           # Why a loop: refractory depends on the last KEPT event, not a fixed window
+    for i, ti in enumerate(t):           # A loop: refractory depends on the last KEPT event, not a fixed window
         if ti - last > REFRACTORY_US:
             keep[i] = True
             last = ti

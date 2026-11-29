@@ -47,7 +47,7 @@ def load_levels(day_dir: Path, yes: list[str]) -> pl.DataFrame:
                   _pk(pl.col("price")).alias("pk"), pl.col("size_before").alias("Lb"), pl.col("size_after").alias("L"),
                   "size_change", "label", pl.col("trade_size_sum").fill_null(0.0).alias("tsum"), pl.col("trade_ts_recv_ns").alias("ttr"))
           .collect())
-    # Why cons = linked trade volume and res = the remainder: a fill-labelled decrease can also
+    # cons = linked trade volume and res = the remainder: a fill-labelled decrease can also
     # contain adds/cancels netted into the same update (19 % have a decrease smaller than the
     # trades). The taker still took `tsum` from the front; the rest is ordinary churn.
     el = el.with_columns(
@@ -74,7 +74,7 @@ def _match(level, key, kind, t, max_age):
             stack[top] = t[i]
             top += 1
         elif kind[i] == -1:
-            # Why LIFO: young orders are cancelled far more often (80 % of added size goes
+            # LIFO: young orders are cancelled far more often (80 % of added size goes
             # within 1 s), so the most recent same-size add is the likeliest owner.
             while top > 0 and t[i] - stack[top - 1] > max_age:
                 top -= 1  # too old to trust; and everything below it is older still
@@ -102,12 +102,12 @@ def load_trades(root: Path, date: str, idx: pl.DataFrame, day_dir: Path) -> pl.D
     """Every trade on the YES-equivalent book: maker side s (+1 maker bought YES = a bid was hit).
 
     t = the START of the taker order the trade belongs to: the earliest of its messages' receive
-    times and the book decreases D-020 linked to them (stage 4's t_pre rule, D-024). Why: 80 % of
+    times and the book decreases D-020 linked to them (stage 4's t_pre rule, D-024). 80 % of
     book decreases arrive ~18 ms before the trade message, and a sweep's later trade messages
     arrive after its first decrease; timed at the message, a sweep already under way when our
     probe landed would fill it (phantom fill), and a cancel triggered by the sweep's own first
     decrease would seem to beat it (audit 2026-11-09, finding 2)."""
-    # Why filter in the scan: with a token batch (D-037) only its tokens' trades are read; the inner
+    # Filter in the scan: with a token batch (D-037) only its tokens' trades are read; the inner
     # join below would drop the others anyway, so the rows are the same
     tr = (pl.scan_parquet(str(root / "events" / "trades" / f"dt={date}" / "**" / "*.parquet"))
           .filter(pl.col("asset_id").is_in(idx["asset_id"].to_list())).collect().join(idx, on="asset_id", how="inner"))
@@ -124,7 +124,7 @@ def add_order_start(el: pl.DataFrame, tr: pl.DataFrame) -> pl.DataFrame:
     """tord per level update: for a fill update, the start of the taker order that consumed it (the
     instant to read h at); else the update's own time."""
     om = tr.group_by("yes", "t_recv").agg(pl.col("t").min().alias("tord"))
-    # Why the row index: the kernel relies on the (level, t) order of updates, including ties
+    # The row index: the kernel relies on the (level, t) order of updates, including ties
     # within one message; a join must not reshuffle it.
     el = el.with_row_index("_r").join(om, left_on=["yes", "ttr"], right_on=["yes", "t_recv"], how="left").sort("_r")
     return el.with_columns(pl.when(pl.col("cons") > 0).then(pl.min_horizontal("t", pl.col("tord").fill_null(pl.col("t"))))
@@ -207,7 +207,7 @@ def touch_parts(el: pl.DataFrame, tob: pl.DataFrame, n: int = 20000, seed: int =
         q = (t.select("t", "yes", pl.col(pkc).alias("pk"), pl.col(szc).alias("sz")).sort("t")
              .join_asof(lv.filter(pl.col("s") == side), on="t", by=["yes", "pk"], strategy="backward"))
         ok = ((q["L"] - q["sz"]).abs() <= 1e-6)
-        # Why count(): an instant with no level row is null, and the old mean() skipped nulls
+        # count(): an instant with no level row is null, and the old mean() skipped nulls
         res["bid" if side == 1 else "ask"] = (int(ok.sum() or 0), int(ok.count()))
     return {"touch": res}
 
@@ -219,7 +219,7 @@ def touch_size_check(el: pl.DataFrame, tob: pl.DataFrame, n: int = 20000, seed: 
 
 def token_sizes(day_dir: Path, yes: list[str]) -> pl.DataFrame:
     """Per YES token: level updates, valid top-of-book rows, and those inside the touch check's
-    price range. Why: the two big per-day frames grow with these counts; the build packs tokens
+    price range. The two big per-day frames grow with these counts; the build packs tokens
     into batches by them (D-037). Streaming group-bys, so this pass holds only the counts."""
     lv = (pl.scan_parquet(str(day_dir / "replay" / "derived" / "events_labeled" / "**" / "*.parquet"))
           .filter(pl.col("asset_id").is_in(yes) & (pl.col("label") != "unchanged"))
@@ -251,7 +251,7 @@ def token_batches(sizes: pl.DataFrame, budget: int) -> list[list[str]]:
 
 def load_day(date: str, day_dir: Path, root: Path, idx: pl.DataFrame, yes: list[str] | None = None, touch_n: int = 20000) -> dict:
     """Everything a day's probes need. yes: only these YES tokens (a batch, D-037); None = all.
-    Why a batch is exact: a probe only ever reads its own token's levels, trades, book and fair."""
+    A batch is exact: a probe only ever reads its own token's levels, trades, book and fair."""
     if yes is None:
         yes = idx.filter(pl.col("oi") == 0)["yes"].unique().to_list()
         sw = strict_windows(day_dir)

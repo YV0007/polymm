@@ -4,13 +4,13 @@
     python ops/feed_lag.py --rtt 60                                    API round trip from THIS machine
 
 Feed lag = our receive time − the venue's own timestamp (ts_recv_ns − ts_exch_ms), in ms.
-Why it is meaningful: the VPS clock is NTP-disciplined to ~0.3 ms (chronyc tracking), so the
+It is meaningful: the VPS clock is NTP-disciplined to ~0.3 ms (chronyc tracking), so the
 difference is network + the venue's publishing delay, not clock error. The venue stamp may be set
 when the message is published rather than when the match happened, so this is a lower bound on
 "event → us".
-Why quantiles, not the mean: the tail (p99) is when the market bursts, which is exactly when
+Quantiles, not the mean: the tail (p99) is when the market bursts, which is exactly when
 prices jump and stale quotes get picked off; a mean hides it.
-Why the RTT runs on one kept-alive connection: a fresh TLS connection adds ~20 ms of handshake that
+The RTT runs on one kept-alive connection: a fresh TLS connection adds ~20 ms of handshake that
 a live engine never pays per order (it keeps its connection warm). Run it ON THE VPS for the
 numbers that matter (`ssh polymm`, then this script); from the laptop it measures the laptop.
 """

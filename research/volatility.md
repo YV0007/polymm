@@ -281,5 +281,5 @@ vol than realized" needs weekday windows and the Chainlink reference price.
   The intercept shows the two differ; a Chainlink reference feed (or at least the resolution prices from
   `resolutions`) would remove the ambiguity.
 - The ladder strike-distance table on 11-07 uses live Binance prices only from 11:39; before that the distance is unknown and those seconds are excluded.
-- Not changed: `replay.py`, `quality.py`, `book.py`, the recorder modules, `CLAUDE.md`, `docs/DECISIONS.md`. Added
+- Not changed: `replay.py`, `quality.py`, `book.py`, the recorder modules, `docs/DECISIONS.md`. Added
   `numpy` (runtime) and `matplotlib` (dev group) to `pyproject.toml`.

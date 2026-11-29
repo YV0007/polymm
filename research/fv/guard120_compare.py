@@ -1,7 +1,7 @@
 """Guard test (research/fv_guard120.md): does minute 13 (τ 60–120 s) pull the body's shared weights?
 
 Compares the current fit `comp_eq` (EDGE_S (30, 60)) with `guard_e120` (EDGE_S (30, 120)), paired by test day, on rows defined
-identically in both runs. Why not the judges' own blocks: `score_ok` and `last_ok` follow EDGE_S, so under edge 120 the judge's
+identically in both runs. Not the judges' own blocks: `score_ok` and `last_ok` follow EDGE_S, so under edge 120 the judge's
 `tau:60-120s` block is empty and `last` covers 0–120 s. Here each test-day table is rebuilt once (default masks), the fold's W2 β at
 0.25 s and 1 s is read from `curves.csv` (ŷ(h) = zᵀβ(h), so one vector per horizon is the whole forecast), and both fits are scored
 on body = τ ≥ 120 s and block = 60 ≤ τ < 120 s.
@@ -38,7 +38,7 @@ J = len(FEATS)
 T_EDGE = 120.0  # the block boundary; rows below it are the block, at or above it the body
 CFG = pl.Config(tbl_rows=40, float_precision=4, tbl_hide_dataframe_shape=True, tbl_hide_column_data_types=True)
 
-# Why the composite is set here: the day tables must be the same lnB the two judges saw; EDGE_S stays at its default (60), so the
+# The composite is set here: the day tables must be the same lnB the two judges saw; EDGE_S stays at its default (60), so the
 # baseline hash is reproduced and only the masks (which we redefine below) depend on it.
 C.set_btc_source("composite", "equal")
 runs = {k: json.loads((R / k / "run.json").read_text()) for k in (BASE, TEST)}
@@ -85,7 +85,7 @@ for h in HS:
     j = HJ[h]
     shifts = np.array([B[TEST][(d, h)] - B[BASE][(d, h)] for d in test_days])  # folds × J
     base_b = np.array([B[BASE][(d, h)] for d in test_days])
-    # Why the SE of the LAST fold: it has the most training days (10), so it is the smallest i.i.d. SE: the strictest yardstick.
+    # The SE of the LAST fold: it has the most training days (10), so it is the smallest i.i.d. SE: the strictest yardstick.
     _, cov = pooled(BASE, folds[test_days[-1]], j)
     se_iid = np.sqrt(np.diag(cov))
     for k, f in enumerate(FEATS):
@@ -134,7 +134,7 @@ for day in test_days:
         b0, c0 = body_ref[h]
         q = float(np.sum((bb - b0) ** 2 / (np.diag(cb) + np.diag(c0))))
         het_rows.append({"day": day, "h": h, "n_block": int(nb), "Q": q, **{f"ratio_{f}": bb[k] / b0[k] for k, f in enumerate(FEATS)}})
-    store._tables.pop(day, None)  # Why: one table is ~100 MB; the store keeps up to three, we need one
+    store._tables.pop(day, None)  # One table is ~100 MB; the store keeps up to three, we need one
     print(f"  {day} scored ({time.time() - t0:.0f} s)")
 
 E = pl.DataFrame(err_rows)

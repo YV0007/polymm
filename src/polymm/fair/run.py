@@ -8,7 +8,7 @@
                        └─► scores on held-out days only ─► tables, plots, summary.md
     final fit on all days ─► fair.parquet per day + fair_params.json (what step 7 reads)
 
-Why walk-forward by day: the weights and the Stoikov table are fitted; scoring them on
+Walk-forward by day: the weights and the Stoikov table are fitted; scoring them on
 the days they were fitted on would flatter them. Day 1 (11-06, laptop + history spot) is
 training only; 11-07 and 11-08 are the test days.
 """
@@ -117,11 +117,11 @@ def fit_params(train: pl.DataFrame, tau: int, stoikov: pl.DataFrame | None = Non
 
 def apply_params(g: pl.DataFrame, params: dict, warmup: pl.DataFrame | None = None) -> tuple[pl.DataFrame, dict]:
     """`warmup`: rows from just before `g` (the previous day's last hour) that only seed the
-    anchor's EWMA and are dropped again before the ladder step. Why: applied to all days at once,
+    anchor's EWMA and are dropped again before the ladder step. Applied to all days at once,
     the EWMA ran on across midnight; applied one day at a time it would restart at 00:00. With
     an hour of history the difference is ≤ 2^(−3600/120) ≈ 1e-9 of the offset (longest h = 120 s)."""
     if warmup is not None and warmup.height:
-        # Why "vertical" without rechunk when the columns match (they do in run_fair): the frames are
+        # "vertical" without rechunk when the columns match (they do in run_fair): the frames are
         # just chained, no copy of the day; "diagonal_relaxed" copied it (+1.4 GB on a big day)
         same = warmup.schema == g.schema
         g = pl.concat([warmup.with_columns(pl.lit(True).alias("_wu")), g.with_columns(pl.lit(False).alias("_wu"))],
@@ -161,7 +161,7 @@ def scoring_sample(oos: pl.DataFrame, fam: str) -> pl.DataFrame:
     d = oos.filter(pl.col("family") == fam)
     if fam != F15:
         d = d.filter(pl.col("active"))
-    # Why a common sample: every candidate is scored on the same seconds, so a model
+    # A common sample: every candidate is scored on the same seconds, so a model
     # that is missing in hard moments (no σ yet, stale spot) cannot look better for it.
     need = "x_fed" if fam == FF else "x_model"
     return d.filter(pl.col(need).is_not_null() & pl.col(need).is_finite())
@@ -171,7 +171,7 @@ def score_cells_day(oos: pl.DataFrame) -> pl.DataFrame:
     """Map step of the held-out scores: one held-out day → small per-cluster tables (score.py)."""
     out = []
     for fam, cands in CANDS.items():
-        # Why select first: each candidate × τ filters the sample again; copying 15 columns
+        # Select first: each candidate × τ filters the sample again; copying 15 columns
         # instead of ~50 keeps those copies small (the day is ~1–2 GB with all columns)
         need = ["family", "cluster", "mid", "outcome", "x_mid", *[f"x_mid_f{k}" for k in TAUS], *REGIME_KEYS[fam][1:]]
         d = scoring_sample(oos, fam)
@@ -257,7 +257,7 @@ def run_fair(cfg: FairConfig) -> dict:
            before it and reduced to small per-cluster sums; the day's grid is cached on disk
         2. final fit on all days (from the fit store), then each cached day is re-read, given
            the final fair value, written to fair.parquet and reduced to ŵ / shrink sums."""
-    from .walk import walk_forward  # Why here: walk.py imports this module (fit_params, ...)
+    from .walk import walk_forward  # imported here: walk.py imports this module (fit_params, ...)
 
     t0 = time.perf_counter()
     R: dict = {"cfg": {"dates": cfg.dates, "fit_tau": cfg.fit_tau}}
@@ -270,7 +270,7 @@ def run_fair(cfg: FairConfig) -> dict:
     cells, cal, plot_rows, fed = [], [], [], []
     n_oos = 0
     sig = lambda c: (1 / (1 + (-pl.col(c)).exp()))
-    # Why a cache on disk: pass 2 needs every day's grid again, after the final fit; re-reading
+    # A cache on disk: pass 2 needs every day's grid again, after the final fit; re-reading
     # a parquet (~seconds) is cheaper than rebuilding the inputs (~a minute a day), and the
     # temp folder is deleted when the run ends, crashed or not.
     with tempfile.TemporaryDirectory(prefix=".wf_cache_", dir=cfg.root) as tmp:
@@ -293,7 +293,7 @@ def run_fair(cfg: FairConfig) -> dict:
             n_oos += oos.height
 
         store = walk_forward(cfg.dates, cfg.root, cfg.spot_root, cfg.fit_tau, on_day, first_day="skip", ref=ref, latency_ms=lat)
-        # Why per-day market counts: Σp = 1 is checked per day now; one number if every day had the same Fed markets
+        # Per-day market counts: Σp = 1 is checked per day now; one number if every day had the same Fed markets
         n_mk = {d: n for d, n, _, _ in fed}
         R["fed_sum"] = {} if not any(n_mk.values()) else fed_stats(
             next(iter(n_mk.values())) if len(set(n_mk.values())) == 1 else n_mk,
@@ -319,14 +319,14 @@ def run_fair(cfg: FairConfig) -> dict:
             # the next day's EWMA warm-up: this day's last hour (inputs only; apply recomputes the rest)
             tail = g.filter(pl.col("family").is_in(list(final["betas"])) & (pl.col("sec") >= day_bounds(d)[1] - 3600))
             del g
-            # Why sink (lazy) and not select().write_parquet: the select would first build the whole
+            # sink (lazy) and not select().write_parquet: the select would first build the whole
             # 18-column output for the day in memory; sink_parquet computes and writes it in batches
             Gf.lazy().select(
                 "date", "family", "event_slug", "condition_id", "asset_id", "sec", "mid", "micro",
                 sig(BOOK).alias("p_book"), sig("x_model").alias("p_model"), sig("x_anch").alias("p_anch"),
                 pl.col("w_x_fair").alias("w"), sig("x_fair").alias("p_fair"), "S", "K", "tau", "sigma_s", "d",
             ).sink_parquet(cfg.root / d / "fair.parquet")
-            # Why: ŵ and the shrink check need 13 of the ~50 columns; keep only those for the rest of the day
+            # Ŵ and the shrink check need 13 of the ~50 columns; keep only those for the rest of the day
             Gf = Gf.select("family", "active", "cluster", "min_b", "absd_b", "hte_b", "x_anch", BOOK, *[f"x_mid_f{k}" for k in TAUS])
             for fam, bys in WBY.items():
                 x = Gf.filter((pl.col("family") == fam) & pl.col("x_anch").is_finite())

@@ -44,7 +44,7 @@ def score_weight(v_c: np.ndarray | float, s_c: np.ndarray | float) -> np.ndarray
 
 def adjusted_mid(bid_px: np.ndarray, bid_sz: np.ndarray, ask_px: np.ndarray, ask_sz: np.ndarray, min_size: float) -> float | None:
     """Midpoint of the best bid and ask among levels holding at least `min_size` shares.
-    Why at level size: L2 cannot see single orders, so the size cutoff is applied to the level
+    At level size: L2 cannot see single orders, so the size cutoff is applied to the level
     (an upper bound on what qualifies; documented limitation)."""
     b = bid_px[bid_sz >= min_size]
     a = ask_px[ask_sz >= min_size]
@@ -82,7 +82,7 @@ def competing_bracket(q_one: float, q_two: float, mid: float, c: float = C) -> t
         high = m + (x − m)/c          (the tightest upper bound: all makers either balanced or one-sided)
         low  = max(T/(1 + c), x/c)
     Outside the band Q_min = min(a, b): high = m, low = 0.
-    central = the midpoint of the two. Why not one of the ends: the split between makers is unknown,
+    central = the midpoint of the two. Not one of the ends: the split between makers is unknown,
     and a point between the bounds keeps the error at most half the bracket either way.
     (v1 used T/2 as the high end and m + (x − m)/c as central: audit 2026-11-10, finding 1; on the
     lopsided Fed books T/2 overstated the competition by ~32 %.)"""

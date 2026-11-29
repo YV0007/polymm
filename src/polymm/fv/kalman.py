@@ -9,7 +9,7 @@ Steady-state scalar Kalman filter with gain K on the book's own move. Forecast f
     E[x_{t+h} − x_t | F_t] = (1 − (1 − κ)^{h/δ}) ĝ_t
 Three parameters (κ, K, π), chosen on the training days by the one-step innovation sum of squares
 (Gaussian likelihood up to scale), which is additive over days, so walk-forward selection is free.
-Why this is the structural benchmark: it is the gap feature with an exponentially fading memory and a fitted
+This is the structural benchmark: it is the gap feature with an exponentially fading memory and a fitted
 pass-through instead of a hard 2 s window and π = 1; if it beats the fitted linear core, the window or the
 pass-through inside the feature is wrong, and we learn the right one from (κ, π).
 """

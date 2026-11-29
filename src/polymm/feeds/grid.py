@@ -5,16 +5,16 @@
         ──► feeds/tables/feeds_staleness/dt=D/part-day.parquet            source × hour quantiles
         ──► feeds/tables/feeds_clean_windows/dt=D/part-day.parquet        source: [t0, t1) usable
 
-Why a grid at all: every venue speaks on its own event clock, and the nowcast is about what WE
+A grid, because every venue speaks on its own event clock, and the nowcast is about what WE
 knew at time t. Row t of the grid holds, for each source, the last update whose receive stamp
 is <= t, with that stamp kept (so age = t − ts_recv) and the venue's own stamp kept (so
 staleness = ts_recv − ts_venue). Nothing is interpolated: a source that has not spoken since
 t−3 s shows its 3 s old quote and an age of 3 s, and the model decides what that is worth.
-Why 100 ms: the leads we are after are 50–300 ms (plan §3.3); a 1 s grid would average them
+100 ms, because the leads we are after are 50–300 ms (plan §3.3); a 1 s grid would average them
 away (Epps effect); 10 ms would be 8.6 M rows a day for sources that update ~10×/s.
 Binance spot's best bid/ask stream carries no venue stamp; its ts_venue is RECONSTRUCTED from the
 spot depth stream's event times and update-ID ranges (`spot_venue_times`, D-047): ±10–25 ms, not exact.
-Why hour by hour with a carry: an hour of Binance best bid/ask is 2.5 M rows, a day is 50 M;
+Hour by hour with a carry: an hour of Binance best bid/ask is 2.5 M rows, a day is 50 M;
 the first row of an hour takes its "last known" state from the previous hour's last grid row.
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ NS = 1_000_000_000
 TABLE = "grid_100ms"
 
 # A source = one top-of-book stream reduced to (ts_recv, ts_venue, bid, ask, bid_sz, ask_sz).
-# Why these columns and not the venue's own names: the grid is read by models that loop over
+# These columns rather than the venue's own names: the grid is read by models that loop over
 # sources; one layout, prefixed by the source name, is what makes that loop a one-liner.
 SOURCES = ["bn_perp", "bn_spot", "okx", "bybit", "cb", "hl"]
 REFS = ["chainlink", "pyth", "twap60", "rtds_chainlink"]  # value-only sources (one price, no book)
@@ -108,11 +108,11 @@ def _load_spot(root: Path, day: str, hour: str) -> pl.DataFrame:
     f = _layer(root, "spot", "spot_quotes", day, hour)
     if not f:
         return _empty(SOURCE_COLS)
-    # Why symbol != "": the main recorder stores its reconnect marker as a row with no symbol
+    # symbol != "" because the main recorder stores its reconnect marker as a row with no symbol
     q = (pl.scan_parquet(f).filter((pl.col("symbol") == "BTCUSDT") & pl.col("bid").is_not_null())
          .select(pl.col("ts_recv_ns").alias("ts_recv"), pl.lit(None, pl.Int64).alias("ts_venue"), "bid", "ask",
                  pl.col("bid_qty").alias("bid_sz"), pl.col("ask_qty").alias("ask_sz"), pl.col("update_id").alias("seq"), "conn_id"))
-    # Why filter and sort inside the query: the spot hour is ~1 M updates; collecting first made three copies of it
+    # Filter and sort inside the query: the spot hour is ~1 M updates; collecting first made three copies of it
     df = q.filter(pl.col("bid").is_not_null() & pl.col("ask").is_not_null()).sort("ts_recv").collect()
     return df.with_columns(spot_venue_times(root, day, hour, df["seq"].to_numpy()).alias("ts_venue"))
 
@@ -137,7 +137,7 @@ def _source_query(root: Path, src: str, day: str, hour: str) -> pl.LazyFrame | N
         f = _part(root, "bybit_ticker", day, hour)
         if not f:
             return None
-        # Why forward-fill: Bybit's ticker deltas carry only the fields that changed; a delta
+        # Forward-fill: Bybit's ticker deltas carry only the fields that changed; a delta
         # with a new bid1 and no ask1 means "ask1 unchanged", so the last ask1 is still true
         q = (pl.scan_parquet(f).sort("ts_recv")
              .select("ts_recv", "ts_venue", pl.col("bid1").forward_fill().alias("bid"), pl.col("ask1").forward_fill().alias("ask"),
@@ -189,10 +189,10 @@ def spot_venue_times(root: Path, day: str, hour: str, ids: np.ndarray) -> pl.Ser
 
         t(q) = E_{i-1} + (q − U_i + 1) / (u_i − U_i + 1) · (E_i − E_{i-1})
 
-    Why interpolate and not take E_i: E_i is an upper bound, on average 50 ms late. Tested on the
+    Interpolated rather than E_i taken as is: E_i is an upper bound, on average 50 ms late. Tested on the
     perp, where every quote has a true time (11-15 09:00, 2.6 M quotes): median error +0.8 ms, mean
     |error| 9 ms, 90 % within −26…+19 ms; E_i alone is +52 ms biased (research/s0_grid.md §5b).
-    Why it does not depend on our pipe: only Binance's own numbers enter, so a backlog on our side
+    It does not depend on our pipe: only Binance's own numbers enter, so a backlog on our side
     does not move the estimate (receive time minus a typical delay would inherit it).
 
     Edge cases: the first message of the hour takes E_{i-1} from the previous hour's last message;
@@ -226,7 +226,7 @@ def load_ref(root: Path, src: str, day: str, hour: str) -> pl.DataFrame:
     cols = REF_COLS + ["conn_id"]
     if not f:
         return _empty(cols)
-    # Why drop snapshot rows: on (re)connect the server replays the last minute; those values
+    # Snapshot rows are dropped: on (re)connect the server replays the last minute; those values
     # are true at ts_price but reached us now, so they would count as a 60 s staleness burst
     return (pl.scan_parquet(f).filter((pl.col("source") == src) & ~pl.col("snapshot") & pl.col("value").is_not_null())
             .select("ts_recv", "ts_venue", "ts_price", pl.col("value").alias("px"), "conn_id").collect().sort("ts_recv"))
@@ -248,7 +248,7 @@ def btc15m_up_tokens(root: Path, day: str) -> pl.DataFrame:
     files = [p for d in sorted(base.glob("dt=*")) if d.name[3:] <= day for p in d.rglob("*.parquet")]
     if not files:
         return pl.DataFrame(schema={"asset_id": pl.String, "win": pl.Int64})
-    # Why extra_columns="ignore": the universe watcher added columns over time (outcome_index on 11-07);
+    # extra_columns="ignore": the universe watcher added columns over time (outcome_index on 11-07);
     # only four are read here, so newer files' extras must not fail the scan
     m = pl.scan_parquet(files, extra_columns="ignore").filter((pl.col("family") == "btc_15m") & (pl.col("outcome") == "Up")
                                       & pl.col("market_slug").str.starts_with("btc-updown-15m-"))
@@ -289,7 +289,7 @@ CHUNK_ROWS = 300_000  # the parser's Parquet row-group size; one chunk of the pe
 def _perp_hour_chunked(root: Path, day: str, hour: str, t0: int) -> tuple[pl.DataFrame, pl.DataFrame]:
     """The perp hour reduced chunk by chunk: (raw RAW_COLS of every update, sorted by ts_recv; last update per bin).
 
-    Why: the perp best bid/ask is up to 8 M rows an hour (2026-11-25 15:00 UTC: 7.8 M). Collecting the hour
+    The perp best bid/ask is up to 8 M rows an hour (2026-11-25 15:00 UTC: 7.8 M). Collecting the hour
     (8 columns), sorting it (a second copy) and hashing it for the per-bin reduction peaked at ~1.8 GB on the
     VPS, where the two recorders leave ~1.8 GB free, and the nightly parse was OOM-killed (D-068). Reading one
     row group at a time keeps the transient at one chunk; what stays is the 4-column raw frame the clean-window
@@ -302,7 +302,7 @@ def _perp_hour_chunked(root: Path, day: str, hour: str, t0: int) -> tuple[pl.Dat
         scan = pl.scan_parquet(f).rename(PERP_RENAME).select(SOURCE_COLS)
         n_rows = scan.select(pl.len()).collect().item()
         for off in range(0, n_rows, CHUNK_ROWS):
-            # Why slice on the scan: polars reads only the row groups the slice covers (the parser writes
+            # Slicing on the scan: polars reads only the row groups the slice covers (the parser writes
             # CHUNK_ROWS-sized row groups), so one chunk is ~25 MB in memory and nothing else of the file
             c = scan.slice(off, CHUNK_ROWS).filter(pl.col("bid").is_not_null() & pl.col("ask").is_not_null()).collect()
             if not c.height:
@@ -312,11 +312,11 @@ def _perp_hour_chunked(root: Path, day: str, hour: str, t0: int) -> tuple[pl.Dat
             del c
     if not raw_parts:
         return _empty(RAW_COLS), _last_per_bin(_empty(SOURCE_COLS), COLS, t0)
-    # Why no rechunk: a contiguous copy of the 4-column frame (~230 MB on the busiest hour) would be the new peak;
+    # No rechunk: a contiguous copy of the 4-column frame (~230 MB on the busiest hour) would be the new peak;
     # the clean-window pass reads one column at a time, which copies 70 MB per column from the chunks instead
     raw = pl.concat(raw_parts, rechunk=False)
     del raw_parts
-    # Why check before sorting: the recorder writes in receive order, so the hour is normally sorted already and
+    # Checked before sorting: the recorder writes in receive order, so the hour is normally sorted already and
     # the check is one pass without a copy; a sort would double the frame for nothing
     raw = raw.set_sorted("ts_recv") if raw["ts_recv"].is_sorted() else raw.sort("ts_recv")
     bins = _last_per_bin(pl.concat(bin_parts), COLS, t0)  # a bin that straddles two chunks: the later update wins
@@ -327,7 +327,7 @@ def _join_source(grid: pl.DataFrame, upd: pl.DataFrame, cols: list[str], prefix:
     """Left-join the per-bin last updates on the grid, forward-fill (a quote stands until the
     next update), seed the first rows from the previous hour's last state, prefix the names."""
     g = grid.join(upd, on="t", how="left")
-    if prev:  # Why: without it the first seconds of every hour would read as "unknown"
+    if prev:  # Without it the first seconds of every hour would read as "unknown"
         seed = {c: prev.get(f"{prefix}_{c}") for c in cols}
         g = g.with_columns([pl.when(pl.col("t") == grid["t"][0]).then(pl.coalesce(pl.col(c), pl.lit(seed[c]))).otherwise(pl.col(c)).alias(c) for c in cols])
     g = g.with_columns([pl.col(c).forward_fill() for c in cols])
@@ -388,7 +388,7 @@ def _cuts(src: str, u: pl.DataFrame, reconnect_ts: list[int], t0: int) -> pl.Dat
     stale:     a 1 s bucket whose median ts_recv − ts_venue is above stale_hi_ms."""
     r = RULES[src]
     parts = []
-    # Why numpy on single columns: `u` is every update of the hour (8 M rows for the perp); the previous version
+    # Numpy on single columns: `u` is every update of the hour (8 M rows for the perp); the previous version
     # filtered and re-columned the whole 4-column frame twice, ~430 MB of copies on top of the frame itself (D-068).
     # ts_recv has no nulls, so to_numpy is a zero-copy view; a diff is one 8-byte column.
     ts_np = u["ts_recv"].to_numpy()
@@ -402,7 +402,7 @@ def _cuts(src: str, u: pl.DataFrame, reconnect_ts: list[int], t0: int) -> pl.Dat
         big = np.flatnonzero(np.diff(ts_np) > r["silence_s"] * NS)
         if big.size:
             parts.append(pairs(big, ts_np, "silence"))
-        # Why the hour's edges too: a stream that stops at +600 s and never resumes has no
+        # The hour's edges count too: a stream that stops at +600 s and never resumes has no
         # "next frame" to measure a gap to; the silence runs from its last frame to the hour end
         # (and merges with the next hour's leading silence, see merge_windows)
         if t0 + HOUR_NS - int(ts_np[-1]) > r["silence_s"] * NS:
@@ -410,7 +410,7 @@ def _cuts(src: str, u: pl.DataFrame, reconnect_ts: list[int], t0: int) -> pl.Dat
         if int(ts_np[0]) - t0 > r["silence_s"] * NS:
             parts.append(pl.DataFrame({"t_cut": [t0], "t_resume": [int(ts_np[0])], "reason": ["silence"]}))
         if r["seq"] and u["seq"].null_count() < n:
-            # Why close [previous frame, this frame): the lost message lived between the two,
+            # The closed interval is [previous frame, this frame): the lost message lived between the two,
             # so the quote standing through that interval may have been wrong
             if u["seq"].null_count():
                 sub = u.select("ts_recv", "seq", "conn_id").filter(pl.col("seq").is_not_null())
@@ -418,7 +418,7 @@ def _cuts(src: str, u: pl.DataFrame, reconnect_ts: list[int], t0: int) -> pl.Dat
                 del sub
             else:
                 sq, cn, tt = u["seq"].to_numpy(), u["conn_id"].to_numpy(), ts_np
-            # Why compare shifted views instead of np.diff: a boolean per row (1 byte) instead of an 8-byte difference
+            # Shifted views are compared instead of np.diff: a boolean per row (1 byte) instead of an 8-byte difference
             bad = np.flatnonzero((sq[1:] <= sq[:-1]) & (cn[1:] == cn[:-1]))
             del sq, cn
             if bad.size:

@@ -12,9 +12,9 @@ and z = x_c(t) − x_mid(t):
     hit     among seconds where z ≠ 0 and the mid moved: share where it moved toward x_c.
     brier   mean (p_c − V)² against the resolved outcome V, next to the mid's own Brier.
 
-Why clustered standard errors: all seconds of one 15-minute window share one BTC path,
+Clustered standard errors: all seconds of one 15-minute window share one BTC path,
 so 900 rows are nowhere near 900 independent tests. Each cluster counts once.
-Why log-odds for the errors: a 1¢ miss at p = 0.03 is a much bigger miss than at 0.50.
+Log-odds for the errors: a 1¢ miss at p = 0.03 is a much bigger miss than at 0.50.
 """
 from __future__ import annotations
 
@@ -96,11 +96,11 @@ def score(df: pl.DataFrame, cand: str, by: list[str] | None = None, taus=TAUS) -
 # scored and dropped. A "cell" is one cluster × regime bucket × τ; per cell we keep
 #     n, mean z, mean y, Σ(z−z̄)², Σ(y−ȳ)², Σ(z−z̄)(y−ȳ)   (centred within the cell)
 #     Σ squared errors, hit counts, Brier sums              (plain sums)
-# Why centred moments and not raw Σz², Σzy: the slope needs Σ(z−z̄)², and Σz² − n·z̄² cancels
+# Centred moments and not raw Σz², Σzy: the slope needs Σ(z−z̄)², and Σz² − n·z̄² cancels
 # catastrophically when the gap z has a large mean (the raw model sits 0.35 log-odds off).
 # Centred pieces combine exactly with Chan's parallel formula:
 #     C_AB = C_A + C_B + n_A·n_B/n · (mean_A − mean_B)²   ≡   Σ_cells [C_i + n_i (m_i − m)²]
-# Why per cluster: the clustered standard errors need each cluster's own sums, and a cluster
+# Per cluster: the clustered standard errors need each cluster's own sums, and a cluster
 # (one 15m window or one market-hour) never spans two days, so per-day cells lose nothing.
 
 _SUMS = ["sec", "sem", "n_dir", "hits", "bs", "bms", "n_resolved"]

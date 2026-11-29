@@ -4,22 +4,22 @@
         ──► one (t, ts, px, conn) frame per venue per day, cached   ──► 100 ms log-price increments per venue
         ──► Δc_t = Σ_i w_i Δln v_{i,t} over the venues valid at t (weights renormalised)   ──► ln c_t = ln B_perp(t_first) + Σ Δc
 
-Why a composite at all (S1, D-048): the three perps co-lead price discovery within ±20 ms, yet their 100 ms increments
+The case for a composite (S1, D-048): the three perps co-lead price discovery within ±20 ms, yet their 100 ms increments
 correlate only 0.42–0.59, so each venue's top of book carries idiosyncratic noise (its own queue, its own stale
 levels, its own stamping jitter) on top of the common BTC move. A feature built from one venue sees that venue's
 noise as a "move" the book will not follow: the fitted pass-through is attenuated (errors in variables) and the
 forecast carries noise that is never transmitted. Averaging independent noises shrinks them by the inverse of the
 precision-weighted count; the common move stays.
 
-Why increments and not levels: the venues sit at different levels (the Binance perp is ~5 bp below the spot, OKX and
+Increments and not levels: the venues sit at different levels (the Binance perp is ~5 bp below the spot, OKX and
 Bybit differ by their own basis), so a level average would jump whenever a venue drops out. Increments are basis-free;
 the level is anchored once, to Binance's, so the digital slope reads a price within a bp of the perp's.
 
-Why "drop, never zero" for a stale venue: a venue whose last quote is older than STALE_S has stopped telling us anything;
+"Drop, never zero" for a stale venue: a venue whose last quote is older than STALE_S has stopped telling us anything;
 a zero increment from it would say "the price did not move" and pull the composite toward standing still exactly when
 the others are moving. The weights of the remaining venues are renormalised for that bin instead.
 
-Why the three-cornered hat for the weights: with Δv_i = ΔB + Δe_i and independent noises, Cov(Δv_i, Δv_j) = Var(ΔB)
+The three-cornered hat for the weights: with Δv_i = ΔB + Δe_i and independent noises, Cov(Δv_i, Δv_j) = Var(ΔB)
 for i ≠ j and Var(Δv_i) = Var(ΔB) + Var(Δe_i); three venues give three covariances for one unknown (averaged) and
 then each venue's noise variance by subtraction. The weights w_i ∝ 1/Var(Δe_i) are the minimum-variance unbiased
 combination; they are fitted on the previous day's increments only (walk-forward), equal on the first day.
@@ -67,10 +67,10 @@ def replay_bybit_top(frames: pl.DataFrame, state: dict) -> list[tuple[int, int, 
     """Level rows of one hour (ts_recv, conn_id, kind, side, price, size, sorted by ts_recv) → one (ts_recv, conn,
     best bid, best ask) per message, carrying `state` ({"bids": {price: size}, "asks": {...}, "conn": id}) across hours.
 
-    Why a message = a run of equal ts_recv: every level of one frame was stamped once by the recorder, and no two
-    frames share a nanosecond. Why reset on a snapshot or a new connection: Bybit sends a snapshot after each
+    A message = a run of equal ts_recv: every level of one frame was stamped once by the recorder, and no two
+    frames share a nanosecond. Reset on a snapshot or a new connection: Bybit sends a snapshot after each
     subscribe and when its own book was rebuilt (docs: "overwrite your local orderbook"); a new conn_id without a
-    snapshot row yet means the old book is the old connection's. Why the dicts stay at 50 levels: the venue sends a
+    snapshot row yet means the old book is the old connection's. The dicts stay at 50 levels: the venue sends a
     size-0 delta for every level that leaves the 50-level window (checked on 2026-11-20 14:00: 166 309 messages,
     both dicts exactly 50 keys throughout, 0 crossed tops), so max(bids) / min(asks) are the venue's best levels."""
     bids, asks = state["bids"], state["asks"]
@@ -137,7 +137,7 @@ def day_range(day: str) -> tuple[int, int]:
 
 def venue_bins_cached(root: Path, table: str, day: str, cache: Path = CACHE) -> pl.DataFrame:
     """The (t, ts, px, conn) frame of one venue for one day's range, from the cache or built from the feeds tables.
-    Why cache: the three runs (equal, precision, two-venue) and the previous-day weights all read the same frames; a
+    Cached: the three runs (equal, precision, two-venue) and the previous-day weights all read the same frames; a
     perp day is ~90 M rows to reduce, the Bybit replay ~1 min a day. A frame is ≤ 880 000 rows, ~10 MB in Parquet,
     so the eleven days of three venues stay on the laptop after the partitions are evicted (D-063)."""
     f = cache / "venue_bins" / table / f"{day}.parquet"
@@ -147,7 +147,7 @@ def venue_bins_cached(root: Path, table: str, day: str, cache: Path = CACHE) -> 
     tt = time.perf_counter()
     df = bybit_top_bins(root, t0, t1) if table == "bybit_book" else D.venue_bins(root, t0, t1, table)
     if df.height == 0:
-        # Why not cache an empty day: no files under feeds/tables/<table>/dt=<day> means either the venue was not recorded
+        # An empty day is not cached: no files under feeds/tables/<table>/dt=<day> means either the venue was not recorded
         # yet (bybit_bbo starts 2026-11-26 13:02 UTC, D-069) or the partition was simply not fetched (D-063: fetch, use,
         # evict). A cached empty frame would turn the second case into the first for good, and every later run would
         # silently build the composite without that venue under the same hash. Rebuilding an absent day costs one glob.
@@ -314,7 +314,7 @@ def composite_bins(root: Path, t0: int, t1: int, cache: Path = CACHE) -> pl.Data
              {SHORT.get(k, k): round(v, 3) for k, v in wd["weights"].items()}, cov["defined"] / cov["bins"], cov["all_valid"] / cov["bins"], cov["bridges"],
              f", ABSENT {absent}" if absent else "")
     if absent and len(venues) - len(absent) < 2:
-        # Why raise: with one venue left the "composite" is that venue's own series, another contract than the hash says
+        # Raise: with one venue left the "composite" is that venue's own series, another contract than the hash says
         raise RuntimeError(f"composite {day}: only {len(venues) - len(absent)} venue(s) have data ({absent} absent); fetch the partitions first")
     return out
 

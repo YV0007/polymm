@@ -10,7 +10,7 @@ Two references r, both evaluated at the EXACT instants t_pre and t + τ:
     fair  exact mid + the fair value's premium over the mid, in log-odds, from the stage-3
           1 s grid at the last whole second at or before that instant:
               x_fair(t) = x_mid(t) + (x_fair − x_mid)_grid(⌊t⌋)
-Why not the grid value itself: the grid row at ⌊t_pre⌋ is up to 1 s old (median 0.5 s), so the
+Not the grid value itself: the grid row at ⌊t_pre⌋ is up to 1 s old (median 0.5 s), so the
 book's own move in that second was booked as "adverse selection" and the fair horizon ran
 τ + ~1 s instead of τ (audit 2026-11-08: +0.21 ¢ of spurious h on 11-07). The premium (what
 the BTC model and the Stoikov table add to the book) moves slowly; the book part is exact.
@@ -57,7 +57,7 @@ def add_markouts(f: pl.DataFrame, tob: pl.DataFrame, fair: pl.DataFrame | None, 
              .join(prem.rename({"sec": "_sq", "dx": "dx0"}), on=["yes", "_sq"], how="left")
              .with_columns(_sigmoid(_logit(pl.col("m0_mid")) + pl.col("dx0")).alias("m0_fair")).drop("_sq"))
         for k in taus:
-            # Why floor: grid second sec holds the state at sec·NS, so ⌊t + τ⌋ is the latest premium
+            # Floor: grid second sec holds the state at sec·NS, so ⌊t + τ⌋ is the latest premium
             # known at t + τ; the mid part is read at exactly t + τ.
             f = (f.with_columns(((pl.col("t_recv") + k * NS) // NS).alias("_sq"))
                  .join(prem.rename({"sec": "_sq", "dx": "_dx"}), on=["yes", "_sq"], how="left")

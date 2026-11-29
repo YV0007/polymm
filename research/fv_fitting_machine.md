@@ -1,7 +1,7 @@
 # The fitting machine (Layer 2 of the fair-value forecast)
 
 > Walkthrough written 2026-11-18 for the phase 1 build. Companion to `research/fv_architecture.md`
-> and the Notion page "Phase 1 plan — the harness". Math, intuition and design reasons; the code
+> and the phase 1 plan. Math, intuition and design reasons; the code
 > lives in `src/polymm/fv/` once built.
 
 ## 1. The object we fit
@@ -104,7 +104,7 @@ bigger, (b) is not dictated by a dozen jump events, (c) stays well-posed despite
 **(a) Per-horizon scaling.** $\operatorname{Var}(y_h)$ at 60 s is far larger than at 0.1 s (roughly like
 $h$ for a diffusing price). Plain least squares over the stacked rows minimises the sum of squared
 errors, so the long horizons would decide the coefficients and the 0.25 s and 1 s points we care
-about would be an afterthought. This is the bias Yehor raised. Fix: standardise each row by a horizon
+about would be an afterthought. This is the bias raised in review. Fix: standardise each row by a horizon
 scale $\sigma_h$ estimated on training data from the zero-forecast benchmark,
 
 $$

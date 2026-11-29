@@ -1,6 +1,6 @@
 """The fair-value series the markouts use, rebuilt WALK-FORWARD.
 
-Why not reports/fair/<date>/fair.parquet: that file is the final fit on ALL days (what the live
+Not reports/fair/<date>/fair.parquet: that file is the final fit on ALL days (what the live
 engine would use going forward). Its Stoikov table, anchor half-life and blend weights have seen
 11-07 and 11-08, so a markout model that scores those days with it would get a small in-sample
 head start: the fair gap would look more predictive than it can be live. Here each day d uses

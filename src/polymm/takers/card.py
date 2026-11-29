@@ -18,7 +18,7 @@ def build(repo: Path) -> list[dict]:
     total = sum(r["a60_usd"] or 0 for r in cls)
     fol = next((r for r in cls if r["cls"] == "follower"), {})
     top = {r["top_k"]: r for r in conc}
-    # Why 1 bp over 2 s as the headline rule: it is the one D-055 names as the benchmark the harness must beat.
+    # 1 bp over 2 s is the headline rule: it is the one D-055 names as the benchmark the harness must beat.
     rule = next((r for r in filt if r["window_ms"] == 2000 and r["x_bps"] == 1), {})
     span = f"{days[0]['date']} → {days[-1]['date'][5:]}" if days else ""
     verdict = (f"Term ② at 60 s is {total / 1e3:,.1f} k USD over {len(days)} days; the top 50 wallets take "

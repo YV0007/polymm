@@ -5,7 +5,7 @@ each priced with the stage 4 book (mid before the fill and 1 / 5 / 60 s later).
     our WS trade tape (print -> transaction hash)                      ├─► one row per (match, maker wallet)
     Data API rows: all rows and taker rows per transaction             ─┘
 
-Why reuse the stage 4 table instead of pricing again: its pre-trade book (the book before the
+The stage 4 table is reused instead of pricing again: its pre-trade book (the book before the
 whole taker order arrived), clean windows and sign checks are already audited (D-024), so
 the only new thing here is WHO the maker was. Every number below can be reproduced by summing
 this table back to the stage 4 one (check 1 in the report).
@@ -14,7 +14,7 @@ Sign convention, the same as stage 4 (markouts/fills.py), applied to EACH maker'
     s = +1  maker BOUGHT YES   (bought the YES token, or sold the NO token)
     s = -1  maker SOLD YES     (sold the YES token, or bought the NO token)
     P = the maker's price in YES terms = price on YES, 1 - price on NO
-Why per maker and not the print's s, P: in a mint match the taker buys Up at 0.51 and the maker
+Per maker and not the print's s, P: in a mint match the taker buys Up at 0.51 and the maker
 buys DOWN at 0.49; in YES terms that maker SOLD YES at 0.51. The maker's own row says that directly.
 
 Per fill, in cents per share:
@@ -44,14 +44,14 @@ MK_COLS = ["date", "family", "condition_id", "yes", "oi", "t_recv", "side_raw", 
 
 def load_prints(markouts: Path) -> pl.DataFrame:
     fs = sorted(glob.glob(str(markouts / "2026-*" / "markouts.parquet")))
-    # Why the family filter: the stage 4 tables hold every recorded family (the BTC daily ladder and
+    # The family filter: the stage 4 tables hold every recorded family (the BTC daily ladder and
     # the Fed December markets until D-041 paused them); this study is BTC 15m only
     return pl.concat([pl.read_parquet(f, columns=MK_COLS) for f in fs]).filter(pl.col("family") == FAMILY).drop("family")
 
 
 def attach_tx(prints: pl.DataFrame, data: Path) -> pl.DataFrame:
     """Print -> transaction hash, through our own WS trade tape (the stage 4 table has no hash).
-    Why this key: the stage 4 row IS a tape row (same receive ns, price, size, side), so the
+    This key: the stage 4 row IS a tape row (same receive ns, price, size, side), so the
     exact match is 1:1 except where two prints share all five fields; those are dropped."""
     out = []
     for date in prints["date"].unique().sort().to_list():
@@ -73,7 +73,7 @@ def load_api(trades: Path) -> tuple[pl.DataFrame, pl.DataFrame]:
 
 def split_makers(all_rows: pl.DataFrame, taker_rows: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Maker rows = all rows minus the taker row of each transaction.
-    Why count-based and not an anti-join: if a wallet has two identical rows in one transaction
+    Count-based and not an anti-join: if a wallet has two identical rows in one transaction
     (one as taker, one as maker), an anti-join would delete both; subtracting counts keeps one."""
     key = ["transaction_hash", "proxy_wallet", "token_id", "side", "price", "size"]
     a = all_rows.group_by(key).agg(pl.len().alias("n_all"))
@@ -96,7 +96,7 @@ def maker_fills(prints: pl.DataFrame, makers: pl.DataFrame) -> pl.DataFrame:
         pl.when(maker_buys_yes).then(1).otherwise(-1).alias("s"),
         pl.when(pl.col("token_id") == pl.col("yes")).then(pl.col("mk_price")).otherwise(1 - pl.col("mk_price")).alias("P"),
     )
-    # Why 1e-4 and not stage 4's 1e-9: the API's prices carry float noise (0.929999 for 0.93,
+    # 1e-4 and not stage 4's 1e-9: the API's prices carry float noise (0.929999 for 0.93,
     # apparently derived from USD / size); on a 0.001 tick grid 1e-4 can never accept a wrong level
     eps = 1e-4
     f = f.with_columns(

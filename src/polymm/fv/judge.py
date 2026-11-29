@@ -46,7 +46,7 @@ class DayStore:
 
     def table(self, day: str) -> dict:
         if day not in self._tables:
-            if len(self._tables) > 2:  # Why: one table is ~100 MB; the laptop has 8 GB
+            if len(self._tables) > 2:  # One table is ~100 MB; the laptop has 8 GB
                 self._tables.pop(next(iter(self._tables)))
             self._tables[day] = D.build_day(self.root, day, self.tokens, self.strikes)
         return self._tables[day]
@@ -115,7 +115,7 @@ def score_day(t: dict, fc: dict[str, np.ndarray], fold: int, day: str) -> list[d
                 m = bm & t["yok"][j] & np.isfinite(ce)
                 if m.sum() < 50:
                     continue
-                # Why two cent errors: the mid moves in ticks, so most targets are exactly zero and the mean ABSOLUTE
+                # Two cent errors: the mid moves in ticks, so most targets are exactly zero and the mean ABSOLUTE
                 # error is minimised by the median forecast, "no move"; the quoting engine needs the conditional MEAN,
                 # whose consistent score is the squared error. RMSE is the acceptance metric, MAE is shown (fv_judge.md §4).
                 rows.append({"fold": fold, "day": day, "cand": name, "h": C.HORIZONS_S[j], "block": bname, "metric": "cent_rmse",
@@ -268,10 +268,10 @@ def leakage_tests(store: DayStore, days: list[str], feats: list[str]) -> pl.Data
     """On the last fold: (1) targets permuted inside each training day → the model must score like zero;
     (2) every feature column delayed by 1 s → must score worse than the live features; (3) a pure future
     quantity as the only feature → must score far better (shows the test can see a leak).
-    # Why: tests (2) and (3) refit the curve on the shifted feature. With the live coefficients a future gap
+    # Tests (2) and (3) refit the curve on the shifted feature. With the live coefficients a future gap
     # scores WORSE than live (run of 2026-11-20): g_{t+1s} contains −(x_{t+1s} − x_t), the 1 s target with a
     # minus sign, so β_live · g_{t+1s} points the wrong way. A leak is only visible to a fit that can use it.
-    # Why all columns are shifted together (2026-11-22, the age-band set): delaying one band of seven would
+    # All columns are shifted together (2026-11-22, the age-band set): delaying one band of seven would
     # just hand its information to the neighbouring band; the test is about the row's information set."""
     i = len(days) - 1
     train, test = days[:i], days[i]
@@ -287,7 +287,7 @@ def leakage_tests(store: DayStore, days: list[str], feats: list[str]) -> pl.Data
                 rows.append({"test": label, "cand": r["cand"], "h": r["h"], "cent_rmse": r["value"]})
 
     def refit_shifted(shift: int) -> dict:
-        # Why: statistics on the shifted columns; the training tables are re-read from the cache,
+        # Statistics on the shifted columns; the training tables are re-read from the cache,
         # three at a time at most (DayStore keeps ≤ 3 in memory), so this costs ~1 s per training day.
         st = []
         for d in train:
@@ -315,7 +315,7 @@ def leakage_tests(store: DayStore, days: list[str], feats: list[str]) -> pl.Data
     score(refit_shifted(k), S.design(t_del, feats), "feature_delayed_1s")
     # (3) future feature: the leak the test must catch, with its own curve. The leak is the contract's own move
     # over the next second, x_{t+1s} − x_t.
-    # Why: the gap taken 1 s ahead does NOT work as a leak probe even when refitted (run of 2026-11-20: 0.5795
+    # The gap taken 1 s ahead does NOT work as a leak probe even when refitted (run of 2026-11-20: 0.5795
     # vs zero 0.5796): its BTC part has 1.3× the sd of the realised Polymarket move and only 0.67 correlation
     # with it, so the future target inside it is buried under BTC noise that never transmits. A probe must be a
     # pure future quantity; if the harness cannot see THIS, the scoring is broken.

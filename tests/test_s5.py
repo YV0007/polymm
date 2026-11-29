@@ -50,7 +50,7 @@ def test_fit_lambda_recovers_the_variance_scale():
         # the forecast at every bin is 0; the settlement error is N(0, (1.3 σ)² τ_eff(m)) drawn once per (window, m)
         rows.append({"start": int(w), "end": end, "ptb": 1.0, "final": 1.0})
     W = pl.DataFrame(rows)
-    # Why per (window, m) noise on e_twap rather than on final: fit_lambda reads final − e_twap at the bin T − m
+    # Per (window, m) noise on e_twap rather than on final: fit_lambda reads final − e_twap at the bin T − m
     for r in W.iter_rows(named=True):
         for m in s5.LAM_M:
             i = ((r["end"] - m) * NS - t0) // STEP_NS

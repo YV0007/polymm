@@ -38,7 +38,7 @@ KEEP = ["pid", "date", "family", "condition_id", "yes", "t_start_s", "t_end_s", 
         "t_dec", "t_arr", "t_hi", "t_stop", "stop", "t_alone", "t_stale", "pos_arr", "x0", "spread_c", "imb_adv", "q_touch", "h_dec",
         "x0b", "qtb", "qpos", "spread_b", "imb_b", "minute",
         "rebate_c", *[f"{c}_{m}" for m in MODELS for c in LEAN_MODEL + LEAN_MK]]
-# Why ~10 M rows per batch (level updates + top-of-book rows): a day has ~40–45 M of each; one
+# ~10 M rows per batch (level updates + top-of-book rows): a day has ~40–45 M of each; one
 # batch then peaks around 1–2 GB instead of the whole day's ~10 GB (measured in D-037).
 BATCH_ROWS = 10_000_000
 TOUCH_N = 20_000
@@ -63,18 +63,18 @@ class QueueConfig:
 
 
 def _lean(R: pl.DataFrame) -> pl.DataFrame:
-    """The columns probes.parquet keeps, Float64 → Float32. Why the missing markout columns are
+    """The columns probes.parquet keeps, Float64 → Float32. The missing markout columns are
     added as nulls: a token batch can have no fill under some cancel model, and the day's file
     must have one schema (the whole-day build had the column, null for unfilled probes)."""
     R = R.with_columns([pl.lit(None, pl.Float32).alias(f"{c}_{m}") for m in MODELS for c in LEAN_MK if f"{c}_{m}" not in R.columns])
     R = R.select([c for c in KEEP if c in R.columns]).with_columns(pl.col(pl.Float64).cast(pl.Float32), pl.col("stop").cast(pl.Categorical))
-    # Why keep the timestamps Int64: Float32 would round nanoseconds to ~minutes
+    # The timestamps stay Int64: Float32 would round nanoseconds to ~minutes
     return R
 
 
 def _pid_order(X: pl.DataFrame) -> pl.DataFrame:
     """One pid per probe of the day, in make_probes' block order (design, side, type, latency;
-    BTC 15m first inside the grid), then decision time and token. Why: sim subsamples probes by
+    BTC 15m first inside the grid), then decision time and token. sim subsamples probes by
     pid % 7, so pids must not depend on how the tokens were batched; this order is also stable
     run to run (the old one left ties between tokens at the same instant to the sort)."""
     lat_rank = pl.concat([pl.DataFrame({"design": d, "lat_ms": list(l), "_lr": list(range(len(l)))}, schema_overrides={"lat_ms": X.schema["lat_ms"]})
@@ -103,7 +103,7 @@ def build_day(date: str, cfg: QueueConfig, idx: pl.DataFrame, fees: pl.DataFrame
         log.warning("%s: no walk-forward fair series at %s (run polymm markouts first)", date, fp)
     leans, parts = [], []
     for bi, b in enumerate(batches):
-        # Why a proportional share of the 20k touch-check instants: the batches together sample the
+        # A proportional share of the 20k touch-check instants: the batches together sample the
         # day like one 20k draw would (stratified by token instead of one draw; same estimand)
         nb = round(TOUCH_N * int(sizes.filter(pl.col("yes").is_in(b))["n_touch"].sum()) / n_touch)
         D = load_day(date, dd, root, idx, yes=b, touch_n=nb)
@@ -128,14 +128,14 @@ def build_day(date: str, cfg: QueueConfig, idx: pl.DataFrame, fees: pl.DataFrame
     return X, chk, S
 
 
-# Why ~400k rows per chunk: one chunk as Float64 with the policy copies peaks well under 2 GB, and
+# ~400k rows per chunk: one chunk as Float64 with the policy copies peaks well under 2 GB, and
 # a day needs only 1–3 chunks (each chunk runs ~3.5k small queries, ~15 s of fixed overhead).
 SUMS_CHUNK = 400_000
 
 
 def sums_in_chunks(X: pl.DataFrame | Path, chunk: int = SUMS_CHUNK) -> dict:
     """A day's sums from its lean probes (in memory, or probes.parquet read slice by slice).
-    Why chunks are exact: every sum is additive over any split of the rows; clusters are merged
+    Chunks are exact: every sum is additive over any split of the rows; clusters are merged
     by key afterwards."""
     src = pl.scan_parquet(X) if isinstance(X, Path) else X.lazy()
     n = src.select(pl.len()).collect().item()
@@ -161,7 +161,7 @@ def read_sums(d: Path) -> dict:
 
 
 def _inputs_sha1(date: str, cfg: QueueConfig) -> str:
-    """Fingerprint of a day's inputs. Why content, not mtime: the morning refresh rewrites every
+    """Fingerprint of a day's inputs. Content, not mtime: the morning refresh rewrites every
     day's fair_oos.parquet even when nothing changed, and a day first run on partial data is redone
     in full later; --reuse must rebuild exactly the days whose inputs differ."""
     import hashlib
@@ -198,7 +198,7 @@ def run_queue(cfg: QueueConfig) -> dict:
             (cfg.out / d).mkdir(parents=True, exist_ok=True)
             X.write_parquet(pp)
             write_sums(S, sd)
-            # Why checks.json last: it is the commit point --reuse trusts
+            # checks.json last: it is the commit point --reuse trusts
             cp.write_text(json.dumps(chk, indent=1, default=str))
             del X, S
             gc.collect()

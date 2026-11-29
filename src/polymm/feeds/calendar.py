@@ -2,9 +2,9 @@
 
 Source of truth is `macro_calendar.csv` next to this file, human-maintained, tracked in git:
   date (YYYY-MM-DD, local to `tz`), time (HH:MM), tz, event, source, importance, note
-Why a CSV and not an API: the schedules are published months ahead on bls.gov, bea.gov and
+A CSV and not an API: the schedules are published months ahead on bls.gov, bea.gov and
 federalreserve.gov; a dozen rows a month, checked by hand, beats a scraper that breaks.
-Why local time + tz: US releases are fixed in Eastern time; UTC shifts an hour at the
+Local time + tz: US releases are fixed in Eastern time; UTC shifts an hour at the
 daylight-saving boundaries, and the conversion belongs in code, not in the sheet.
 
 `load_calendar()` returns the rows with `ts_utc` plus the rule-based rows that are not worth

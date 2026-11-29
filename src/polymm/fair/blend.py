@@ -51,7 +51,7 @@ def fit_w_smooth(df: pl.DataFrame, model: str, book: str, tau: int, feats: list[
     X = _design(d, feats)
     if len(y) < 100:
         return np.zeros(X.shape[1])
-    # Why a ridge term on β (scaled to the data): with a small training set the sigmoid can
+    # A ridge term on β (scaled to the data): with a small training set the sigmoid can
     # saturate and β run off to ±1e5 (it did on the first fold); a weak pull toward 0
     # (w = 0.5) keeps it finite and costs nothing when the data are informative.
     ridge = 1e-4 * float(np.sum(z * z))
@@ -122,8 +122,8 @@ def w_cells(df: pl.DataFrame, model: str, book: str, tau: int, by: list[str]) ->
 def abs_gaps(df: pl.DataFrame, model: str, book: str, keys: list[str], taus) -> pl.DataFrame:
     """For `w_table`'s median gap on one day: every |model − book| as float32, its regime keys as
     categories, and one flag per τ saying whether that row is in τ's sample.
-    Why keep the values: a median does not add up across days, and a histogram would make it
-    approximate. Why one frame for all τ and groupings, compact: the first version kept 12 copies
+    The values are kept: a median does not add up across days, and a histogram would make it
+    approximate. One compact frame for all τ and groupings: the first version kept 12 copies
     with text keys (~0.4 GB a day, and growing); this is ~10 MB a day. float32 moves the median
     by < 1e-7 (relative)."""
     ok = pl.col(model).is_finite() & pl.col(book).is_finite()
@@ -148,7 +148,7 @@ def w_table_pooled(cells: pl.DataFrame, gaps: pl.DataFrame, by: list[str], tau: 
 
 def shrink_part(df: pl.DataFrame, model: str, book: str, tau: int) -> tuple[int, np.ndarray | None]:
     """For `shrink_check` on one day: the row count and the 3×3 R of a QR of [x_model, x_book, y].
-    Why QR and not ΣX'X: the two regressors are nearly collinear, and X'X squares that problem;
+    QR and not ΣX'X: the two regressors are nearly collinear, and X'X squares that problem;
     stacking per-day R factors and taking one more QR gives the least-squares fit of all rows
     with lstsq's accuracy ("tall-skinny QR")."""
     d = df.filter(pl.col(f"x_mid_f{tau}").is_not_null() & pl.col(model).is_finite() & pl.col(book).is_finite())

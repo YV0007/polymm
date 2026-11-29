@@ -14,7 +14,7 @@ Sign convention (the one place it is set; everything downstream trusts it):
     s = +1  maker BOUGHT YES   (taker sold YES, or taker bought NO)
     s = -1  maker SOLD YES     (taker bought YES, or taker sold NO)
     P = trade price on the YES token = price if the trade printed on YES, else 1 - price
-Why YES-equivalent: 94 % of WS trades are BUY, because selling YES is done by buying NO. A raw
+YES-equivalent: 94 % of WS trades are BUY, because selling YES is done by buying NO. A raw
 BUY therefore means opposite things on the two tokens; mixing them flips half the markouts.
 Verified on 11-07: each match prints on exactly one token (no double counting), `side` is the
 taker's side, and `fee_rate_bps` is always 0 (the fee comes from market metadata instead).
@@ -32,7 +32,7 @@ import polars as pl
 log = logging.getLogger(__name__)
 
 NS = 1_000_000_000
-# Why 50 ms: when a trade has no linked delta, the consuming delta still usually arrives BEFORE
+# 50 ms: when a trade has no linked delta, the consuming delta still usually arrives BEFORE
 # the trade message (median -18 ms on 11-07). At t-0 only 79 % of trades print at the touch of
 # the "pre-trade" book, at t-50 ms 93 %; further back the book is simply stale (t-1 s: 76 %).
 FALLBACK_PRE_MS = 50
@@ -51,7 +51,7 @@ def market_index(ref: pl.DataFrame) -> pl.DataFrame:
 
 def fee_table(data_dirs: list[Path]) -> pl.DataFrame:
     """Per family: taker fee rate and maker rebate share, from our own Gamma snapshots (D1).
-    Why not the trade's fee_rate_bps: it is 0 on every recorded trade, also in fee-enabled markets."""
+    Not the trade's fee_rate_bps: it is 0 on every recorded trade, also in fee-enabled markets."""
     files = [f for d in data_dirs for f in glob.glob(str(d / "reference" / "markets" / "**" / "*.parquet"), recursive=True)]
     m = pl.concat([pl.read_parquet(f, columns=["fetched_at_ns", "family", "fees_enabled", "fee_rate", "fee_rebate_rate"]) for f in files],
                   how="diagonal_relaxed")
@@ -98,7 +98,7 @@ def linked_deltas(day_dir: Path, idx: pl.DataFrame) -> pl.DataFrame:
     el = (pl.scan_parquet(str(day_dir / "replay" / "derived" / "events_labeled" / "**" / "*.parquet"))
           .filter((pl.col("label") == "fill") & pl.col("asset_id").is_in(idx["asset_id"].to_list()))
           .select("ts_recv_ns", "asset_id", "trade_ts_recv_ns").collect())
-    # Why the asset filter in the scan: the inner join below keeps the same rows; with a token
+    # The asset filter in the scan: the inner join below keeps the same rows; with a token
     # batch (queue build, D-037) it stops every batch from loading the whole day's fills
     return (el.join(idx.select("asset_id", "yes"), on="asset_id", how="inner")
             .group_by("trade_ts_recv_ns", "yes").agg(pl.col("ts_recv_ns").min().alias("t_delta")))
@@ -153,14 +153,14 @@ def build_fills(date: str, day_dir: Path, root: Path, idx: pl.DataFrame, fees: p
     f = f.join(lk, left_on=["t_recv", "yes"], right_on=["trade_ts_recv_ns", "yes"], how="left")
     f = f.with_columns(
         pl.col("t_delta").is_not_null().alias("linked"),
-        # Why min(trade, delta) - 1 ns: the book must not yet contain this trade's own decrease,
+        # min(trade, delta) - 1 ns: the book must not yet contain this trade's own decrease,
         # whichever message arrived first. Unlinked trades fall back to 50 ms before the trade.
         pl.when(pl.col("t_delta").is_not_null()).then(pl.min_horizontal("t_recv", "t_delta") - 1)
           .otherwise(pl.col("t_recv") - FALLBACK_PRE_MS * 1_000_000).alias("t_pre"),
     ).drop("t_delta")
-    # Why (token, exchange ms, direction) as the order key: WS tx hashes are unique per message,
+    # (token, exchange ms, direction) as the order key: WS tx hashes are unique per message,
     # so they cannot group a sweep; messages of one taker order share the exchange millisecond.
-    # Why t_pre = the order's earliest: for the 2nd level of a sweep the book at its own t_pre is
+    # t_pre = the order's earliest: for the 2nd level of a sweep the book at its own t_pre is
     # already half swept (audit: 66 % of 2nd-level fills looked "at the touch"). The state a
     # resting quote was in is the one before the whole order arrived.
     f = (f.with_columns(pl.struct("yes", "t_exch_ms", "taker_dir").hash().alias("order_key"))
@@ -211,7 +211,7 @@ def build_fills(date: str, day_dir: Path, root: Path, idx: pl.DataFrame, fees: p
         f = f.join(fr.rename({"sec": "sec_pre"}), on=["yes", "sec_pre"], how="left")
         f = f.join(fr.select("yes", (pl.col("sec") + FLOW_WINDOW_S).alias("sec_pre"), pl.col("S0").alias("S_m5")), on=["yes", "sec_pre"], how="left")
         # BTC 5 s log return in σ units, signed against the maker (+ = BTC moved the way that hurts it).
-        # Why every family: a YES token in both BTC families rises with BTC; Fed rows have no S move.
+        # Every family: a YES token in both BTC families rises with BTC; Fed rows have no S move.
         f = f.with_columns(
             pl.when(pl.col("family") != "fed_dec_2026")
               .then(-pl.col("s") * (pl.col("S0") / pl.col("S_m5")).log() / (pl.col("sigma_s") * np.sqrt(FLOW_WINDOW_S)))

@@ -28,7 +28,7 @@ for day in DAYS:
     good = same.copy(); good[STEP2:] &= spot_ok[STEP2:] & spot_ok[:-STEP2]
     r[STEP2:] = np.where(good[STEP2:], (lnB[STEP2:] - lnB[:-STEP2]) * 1e4, np.nan)  # raw BTC move over 0.2 s, bp
     m = t["m0"]; x = t["x"]; p = t["p"]; tau = t["tau"]
-    # Why secs_in from the window: the first 30 s are warm-up (EDGE_S[0]); recompute from tau (windows are 900 s)
+    # secs_in from the window: the first 30 s are warm-up (EDGE_S[0]); recompute from tau (windows are 900 s)
     secs_in = 900 - tau
     base = t["book_ok"] & (secs_in >= C.EDGE_S[0]) & (tau >= 0) & (tau < 900)
     y = {h: t["y"][HJ[h]] for h in HS}

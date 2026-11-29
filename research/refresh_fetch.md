@@ -167,7 +167,7 @@ simulator already knows how to quote off it (`sim/fv_ab.py`, variants "W2 1s" / 
 | `asset_id` | `win` (window start, s) | map through `fv/data.load_tokens` (win → Up token) and `markets_ref` (condition_id) |
 | `sec` (whole seconds) | `t` on the 100 ms grid | take the rows with `t % 10^9 = 0` (or the last grid row ≤ each second) |
 | `mid` | `p` | same quantity |
-| `p_fair` (a price now) | `yhat_h` = forecast of $x_{t+h}-x_t$ | $p_{fair} = \sigma(x + \hat y_h)$ for one chosen $h$; the judge's quote horizons are 0.25 s and 1 s, markouts' $\tau^*$ for btc_15m is 1 s; D-064 found 0.25 s better in the simulator. **A decision for Yehor**; default proposal 1 s |
+| `p_fair` (a price now) | `yhat_h` = forecast of $x_{t+h}-x_t$ | $p_{fair} = \sigma(x + \hat y_h)$ for one chosen $h$; the judge's quote horizons are 0.25 s and 1 s, markouts' $\tau^*$ for btc_15m is 1 s; D-064 found 0.25 s better in the simulator. **Open decision**; default proposal 1 s |
 | `p_book` (Stoikov book) | nothing | null, or `= mid`; `fills.py` only carries it as `book0` (not used by the model features) |
 | `S` (BTC price), `sigma_s` | the day table has `lnB` and `sigma` per grid row (`fv/data.build_day`), the stream drops them | write them into the adapter output from the day table: $S = e^{\ln B}$, `sigma_s` = the trailing 1 s σ |
 | families `btc_daily_ladder`, `fed_dec_2026` | nothing (the harness is btc_15m) | the fair reference for those two families is **null**; their mid-reference markouts stay; `analysis.gate/verdict` must treat a family with no fair rows as "no fair reference", not as a failing gate |
@@ -245,9 +245,9 @@ D-039/D-052 forbid. Steps 1–2 can land first and run beside the legacy chain w
 
 ## 6. What is left
 
-- Run the refresh once on a burst server (when Yehor asks) and write the server's fetch time into D-072;
+- Run the refresh once on a burst server (on request) and write the server's fetch time into D-072;
   check the knee (64 workers) there.
-- Yehor's decisions for §5: the forecast horizon of the fair value (0.25 s or 1 s), the simulator's fair
+- Open decisions for §5: the forecast horizon of the fair value (0.25 s or 1 s), the simulator's fair
   stream (bare forecast or `base + ŷ`), what the ladder and Fed families use. Then steps 1–7 in order.
 - Compaction of the parsed layers (one file per hour) is the structural fix for the object count.
 - `bybit_bbo` staleness rule before it can be a venue (§5.4).

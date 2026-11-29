@@ -20,11 +20,11 @@ every 100 ms grid stamp where all features are finite:
 Out of sample by construction: the fit never sees day d or any later day. A grid stamp t holds the updates in
 (t − 100 ms, t] (`data._bin_of` is a ceil bin), so a forecast stamped t is known at t and may be used from t on.
 
-Why the last minute is kept: the judge never fits or scores the last 60 s of a contract (EDGE_S), but the
+The last minute is kept: the judge never fits or scores the last 60 s of a contract (EDGE_S), but the
 simulator quotes there until `end_s` pulls the orders, so the forecast is carried where its inputs are finite
 and flagged `last_ok` so a reader can split the two regimes.
 
-Why every horizon and not the two quote horizons (D-064 wrote yhat_025 and yhat_1 only): the stream is also the
+Every horizon and not the two quote horizons (D-064 wrote yhat_025 and yhat_1 only): the stream is also the
 hand-over format of the fair value, and a consumer choosing its own resting horizon must not need the harness.
 """
 from __future__ import annotations
@@ -83,7 +83,7 @@ def day_stream(t: dict, fit: dict) -> pl.DataFrame:
     Z = S.design(t, fit["feats"])
     finite = np.all(np.isfinite(Z), axis=1)
     keep = finite & (t["score_ok"] | t["last_ok"])
-    # Why no NaN → 0 here: the judge's `forecasts` zero-fills so every scored row has a number; the stream
+    # No NaN → 0 here: the judge's `forecasts` zero-fills so every scored row has a number; the stream
     # instead leaves such rows out, and the simulator falls back to the mid (no forecast → mid)
     yh = F.predict(fit["A"], Z[keep])  # H × N
     cols = {"t": t["t"][keep], "win": t["win"][keep].astype(np.int64), "x": t["x"][keep].astype(np.float64), "p": t["p"][keep].astype(np.float64)}
@@ -104,14 +104,14 @@ def write_streams(store: DayStore, days: list[str], train_days: list[str], out: 
         s = day_stream(t, fit)
         s.write_parquet(out / f"{d}.parquet")
         pq = s["p"].to_numpy() * (1 - s["p"].to_numpy())
-        # Why the sd in cents: ŷ is in log-odds; × p(1−p) × 100 is the cent move it implies, the unit the judge scores
+        # The sd in cents: ŷ is in log-odds; × p(1−p) × 100 is the cent move it implies, the unit the judge scores
         sd_c = {name: float(100 * np.std(s[name].to_numpy() * pq)) for name in YHAT_COLS}
         meta[d] = {"train_days": fit["train_days"], "lam": fit["lam"], "rows": s.height, "rows_score_ok": int(s["score_ok"].sum()),
                    "rows_last_ok": int(s["last_ok"].sum()), "grid_rows": int(len(t["t"])), "yhat_sd_c": sd_c,
                    "beta": {name: {f: float(fit["B"][j, C.HORIZONS_S.index(h)]) for j, f in enumerate(fit["feats"])} for name, h in YHAT_COLS.items()}}
         log.info("%s: fit on %d days (λ=%g), %d forecast rows of %d grid rows, ŷ sd %.3f ¢ (0.25 s) %.3f ¢ (1 s)", d, len(fit["train_days"]),
                  fit["lam"], s.height, len(t["t"]), sd_c[yhat_col(0.25)], sd_c[yhat_col(1.0)])
-        store._tables.pop(d, None)  # Why: one table is ~100 MB and nothing reuses it; keep the laptop's memory flat
+        store._tables.pop(d, None)  # One table is ~100 MB and nothing reuses it; keep the laptop's memory flat
     return meta
 
 

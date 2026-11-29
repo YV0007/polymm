@@ -1,6 +1,6 @@
 # Fair-value forecast: architecture choice
 
-> Status: agreed 2026-11-18 (architecture, mid as target, harness-first workflow). Plan and phases: Notion → MM / Plan / "Fair value forecast — architecture and plan" (https://app.notion.com/p/41ce45929c1e81c798d6e1da4648f0c1). The model form is Yehor's call (D-053); this note is the research behind the recommendation.
+> Status: agreed 2026-11-18 (architecture, mid as target, harness-first workflow). The model form was set in D-053; this note is the research behind the recommendation.
 > Target, agreed 2026-11-17: $\hat{x}_t(h) = \mathbb{E}\left[x^{\text{ref}}_{t+h} \mid \mathcal{F}_t\right]$, $x$ = log-odds of the Polymarket mid, $h \in \{0.1, 0.25, 0.5, 1, 2, 5, 30, 60\}$ s, $\mathcal{F}_t$ = everything received by $t$ on our clock. One model, the whole vector per event. Quote around $\hat{x}(h_{\text{rest}} \approx 1\text{ s})$, cancel on $\hat{x}(h_{\text{short}} \approx L + 0.25\text{ s})$.
 
 ## 1. The recommendation in one paragraph

@@ -1,7 +1,7 @@
 """The followers' trigger: what state of the world makes the 50 follower wallets (D-055) fire.
 
 Reads reports/takers/{fills,wallets}.parquet, writes reports/takers/trigger/*.csv|json and research/takers/trigger_*.png.
-Control = fills of every other classified wallet (>= 100 fills). Why fills and not clock time as the exposure: we have no
+Control = fills of every other classified wallet (>= 100 fills). Fills and not clock time as the exposure: we have no
 state series at 1 s here; "other wallets' fills" is the venue's own sampling of states, biased toward active moments, so the
 intensity ratios are relative to the crowd, not to calendar time (stated in the note).
 

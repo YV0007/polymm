@@ -1,6 +1,6 @@
 # The book's own delay after a BTC jump, measured on the composite (2026-11-27)
 
-**Question (Yehor).** The S1 response curves (`research/s1/pm_vs_btc.png`, `pm_response.png`) were built on the
+**Question.** The S1 response curves (`research/s1/pm_vs_btc.png`, `pm_response.png`) were built on the
 Binance perp alone. Part of "the book follows over ~1 s" could be perp noise the book was right to ignore. On the
 equal-weight composite (D-070/071), how much delay is left? That number is the room on the lead–lag.
 
@@ -22,7 +22,7 @@ unmatched events separately: unmatched perp events are the venue-noise jumps.
 
 ## Predictions, written before the run (D-059)
 
-Claude, receive clock, ≥ 1 bp, days 11-14 → 11-24 (S1 perp, venue clock, 11-13 → 11-20: plateau 1.75 ¢/bp, t50 400 ms,
+Headline prediction, receive clock, ≥ 1 bp, days 11-14 → 11-24 (S1 perp, venue clock, 11-13 → 11-20: plateau 1.75 ¢/bp, t50 400 ms,
 71,163 events in 147 h):
 
 | quantity | perp (receive clock) | composite |
@@ -40,7 +40,7 @@ The headline prediction: **the delay is the book's, not the perp's.** Stripping 
 of the move is real) and leaves the timing where it is. If instead t50 shortens by more than 100 ms on the composite,
 part of the apparent delay was the book waiting to see whether a perp move was real.
 
-Yehor's guess (2026-11-27, before the run): **faster on the composite** — the half-way time shortens.
+Second guess (2026-11-27, before the run): **faster on the composite** — the half-way time shortens.
 
 ## Results (run 2026-11-27 17:28 UTC, 11 days, 251 hours, 12 s on the laptop)
 
@@ -76,7 +76,7 @@ script `research/fv/response_composite.py`.
 
 1. **The delay is the book's own.** Stripping venue noise does not move the timing: half-way 264 ms (perp) vs 281 ms
    (composite), 90 % at 1 s on both, t80 700 ms on both, and the same on OKX and Bybit. Nothing in the ~300 ms was the
-   book waiting to see whether a single-venue move was real. Yehor's guess (faster on the composite) and the headline
+   book waiting to see whether a single-venue move was real. The second guess (faster on the composite) and the headline
    prediction (same timing within ± 50 ms): the prediction held; the guess did not.
 2. **The composite raises the amplitude by 10 %**, 1.79 → 1.98 ¢/bp, with 18 % fewer events: fewer, more real jumps.
    Same size as D-071's β(m0) +9–12 %. Less than predicted (2.2–2.6): the single-venue attenuation is a tenth, not a

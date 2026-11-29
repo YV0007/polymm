@@ -11,7 +11,7 @@ setting), rung 3 is replayed on the same book with four fair-value streams:
     mix b       base + κ · (nowcast b − base) at every instant either stream moves, κ = Step 3's κ(1 s) fitted
                 on the days before (D-040: the fair value is the expected book one second ahead)
     lead b      base + c · (nowcast b now − nowcast b one second ago): the book's catch-up on the model's LAST
-                move, c fitted on the days before (Step 2's delta check). Why this and not the gap: the gap
+                move, c fitted on the days before (Step 2's delta check). This and not the gap: the gap
                 to the book is mostly a persistent disagreement (level, σ) that the book never closes; what it
                 does follow, within seconds, is the model's change
 
@@ -147,7 +147,7 @@ def run(days: list[str], streams: Path = Path("reports/s5"), s5_root: Path = Pat
         ncb = nowcast_stream(nc, "p_b", idx, S["fair_sec"])
         if kap is not None:
             variants[f"mix b (κ={kap:.2f})"] = swap_fair(P, mix_stream(S["fair"], ncb, kap))
-        # Why a fixed 0.25 too: Step 3's κ(1 s) in the last minute is 0.2–0.3; this is the sensitivity if the book
+        # A fixed 0.25 too: Step 3's κ(1 s) in the last minute is 0.2–0.3; this is the sensitivity if the book
         # closed that share everywhere (not walk-forward, a bound, not a result)
         variants["mix b (κ=0.25, sensitivity)"] = swap_fair(P, mix_stream(S["fair"], ncb, 0.25))
         train_days = [x for x in res["dates"] if x < d and (streams / f"nowcast_{x}.parquet").exists()]
@@ -160,7 +160,7 @@ def run(days: list[str], streams: Path = Path("reports/s5"), s5_root: Path = Pat
         for name, Pv in variants.items():
             for model in MODELS:
                 R = Dy.run_day(Pv, 3, X.prm_of(c), model=model, lat_ms=lat_ms, seed=seed)
-                a = A.attribute(R["fills"], S["fair"], R["segments"], rk)  # Why the base stream: one yardstick for every variant
+                a = A.attribute(R["fills"], S["fair"], R["segments"], rk)  # The base stream: one yardstick for every variant
                 w = A.per_window(a, R["segments"], X.SIZE)
                 Ws.append(w.with_columns(pl.lit(d).alias("date"), pl.lit(name).alias("variant"), pl.lit(model).alias("model"), pl.lit(row["fold"][0]).alias("fold")))
                 log.info("%s %s %s: %d windows, pnl %.2f, fills %d", d, name, model, w.height, w["pnl"].sum(), w["fills"].sum())

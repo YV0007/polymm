@@ -174,7 +174,7 @@ Why a pipeline rather than one function: each station has a different speed and 
 
 ### 2.7 Build plan
 
-Build mode (decision 5): Claude builds steps 1–7 end to end with `# Why:` comments; Yehor does not edit code; checks and the audit are run together; `VERIFY` findings are confirmed by Yehor before they are baked into schemas.
+Build mode (decision 5): steps 1–7 are built end to end with the reasoning in comments; checks and the audit are run together; `VERIFY` findings are confirmed before they are baked into schemas.
 
 | Step | Deliverable | You verify by |
 |---|---|---|
@@ -304,7 +304,7 @@ The BTC 15m market alone is ~480 deltas/s per side; it is bot-requoted continuou
 | 2 | Storage | Parquet + Hive partitions, raw → events → derived, int64 epoch timestamps, DuckDB/polars. As §3. |
 | 3 | Where it runs | Laptop first under `launchd`; VPS (Hetzner, EU) after 2–3 clean days. |
 | 4 | Raw frames | Keep, zstd level 19, hourly files. |
-| 5 | Build mode | Claude builds end to end; checks and audit run together; Yehor does not edit code. |
+| 5 | Build mode | Built end to end; checks and audit run together. |
 | 6 | Tooling | Python 3.12, `uv`, package `polymm`, deps `websockets httpx pyarrow polars duckdb pydantic pyyaml zstandard`. |
 
 ---
@@ -332,8 +332,7 @@ The BTC 15m market alone is ~480 deltas/s per side; it is bot-requoted continuou
 ## 6. Feeds for the fair-value research (recording since 2026-11-13 21:07 UTC, D-042)
 
 > Status: **recording** on the VPS, 12 WebSocket connections + 3 REST polls, raw only; parsed
-> into tables once a day; uploaded to the bucket every hour. Mind-map node IDs refer to Notion
-> "Fair-value prediction — breakdown". Code: `src/polymm/feeds/`, entry point `polymm-feeds`.
+> into tables once a day; uploaded to the bucket every hour. Code: `src/polymm/feeds/`, entry point `polymm-feeds`.
 
 **How the sizes were measured.** Every candidate feed was sampled live for 600 s from 2026-11-13
 18:37 UTC (`ops/feed_sample.py`, results `reports/feeds/sample_2026-11-13T1837Z_600s.json`), then

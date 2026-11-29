@@ -162,7 +162,7 @@ stream that ticks 5× more often (617 k vs 130 k ticks per day; the base has 1.6
 
 ## 6. What it means for the next step
 
-Decision (Yehor, 2026-11-24, D-064): **nothing changes in the plan because of this run.** The fair value is unfinished, one feature
+Decision (2026-11-24, D-064): **nothing changes in the plan because of this run.** The fair value is unfinished, one feature
 family of several, so a quoting A/B at this stage is information, not a verdict. The metric the harness is judged on is the cent error
 of the predicted change at the quote horizons, and on that metric the core linear model clearly beats rung 3's fair (39 % / 9 % at
 0.25 / 1 s, §1). The feature batches proceed in their planned order; the simulator is rerun when the fair value is quotable.

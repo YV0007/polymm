@@ -11,7 +11,7 @@ R2  Insert our candidate quote into that same book (it can move the adjusted mid
 
         share_u = Q_min^us / (Q_min^us + Σ Q_min^others)     reward/day = pool × mean_u share_u
 
-    Why the mean over minutes: the epoch normalises every minute to 1 and then the day to 1, so a
+    The mean over minutes: the epoch normalises every minute to 1 and then the day to 1, so a
     maker's daily share is the average of its per-minute shares over the minutes anyone scored.
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ def minute_books(day_dir: Path, yes: list[str], windows: pl.DataFrame, seed: int
     gl = gl.join_asof(el.select("t", "level", "L").sort("t"), on="t", by="level", strategy="backward")
     B = (gl.filter(pl.col("L") > 0).select("yes", "t", pl.col("s").alias("side"), (pl.col("pk") / PK).alias("px"), pl.col("L").alias("sz"))
          .sort("yes", "t", "side", "px"))
-    # Why check against the recorded top of book: the level stream has no rows for snapshot
+    # Checked against the recorded top of book: the level stream has no rows for snapshot
     # loads, so a level set by a snapshot and never updated is missing and one removed during a
     # gap stays as a ghost (audit finding 5: 11-06's rebuilt best ask ≠ the recorded one in 98 % of
     # minutes). A minute is kept only if the rebuilt best bid and ask equal the replay's top of book.

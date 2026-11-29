@@ -47,7 +47,7 @@ LABEL = {"bn_perp": "Binance perp", "bn_spot": "Binance spot", "okx": "OKX perp"
 
 def usdt_series(root: Path, days: list[str], t0_ns: int, n: int) -> np.ndarray:
     """β on the venue-time 100 ms axis of `composite_100ms`: 10⁴ · ln(USDT-USD mid), bp.
-    Why no clean-window mask: the feed has no clean-window rules (it is not a price source of the grid's
+    No clean-window mask: the feed has no clean-window rules (it is not a price source of the grid's
     venue set); a quiet stablecoin book is still valid, so the last quote holds for 10 minutes."""
     out = np.full(n, np.nan)
     for d in days:
@@ -76,7 +76,7 @@ def per_second(secs: np.ndarray, t0_ns: int, V: dict, beta100: np.ndarray, O: di
 
 
 def minute_means(x: np.ndarray) -> np.ndarray:
-    """Mean per whole minute (NaN unless ≥ 50 of its 60 seconds exist). Why: the gaps compare venues that
+    """Mean per whole minute (NaN unless ≥ 50 of its 60 seconds exist). The gaps compare venues that
     are up to a second apart in timing; a minute average removes that and keeps the slow currency level."""
     n = len(x) // 60
     m = x[: n * 60].reshape(n, 60)
@@ -192,7 +192,7 @@ def conversions(S: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     out = {"none": c.copy(), "slow_level": c - trailing_median(c - cl)}
     rest = c + b - cl
     out["live_beta"] = c + b - trailing_median(rest)
-    # Why a smoothed variant: the USDT-USD book is thin; on 11-15 two prints jumped 2.5 and 5.8 bp for 2–4 s
+    # A smoothed variant: the USDT-USD book is thin; on 11-15 two prints jumped 2.5 and 5.8 bp for 2–4 s
     # (05:51, 12:08). Raw β would pass those into the nowcast as fake BTC moves; a 60 s trailing median of β
     # keeps the currency level and drops the blips
     bs = trailing_median(b, 60, 30)
@@ -270,7 +270,7 @@ def plot_horizons(ht: pl.DataFrame, out: Path) -> None:
     ax.loglog(x, ht["btc_std_bp"], "o-", color="#d62728", label="BTC (Binance perp): std of the move")
     ax.loglog(x, ht["beta_std_bp"], "s-", color="#2ca02c", label="USDT/USD (β): std of the move")
     p99 = ht["beta_p99_abs_bp"].to_numpy()
-    # Why mask zeros: at 1 s β moves in under 1 % of seconds, so its 99th percentile is exactly 0, which a
+    # Zeros are masked: at 1 s β moves in under 1 % of seconds, so its 99th percentile is exactly 0, which a
     # log axis cannot draw (it would plunge off the chart)
     ax.loglog(x[p99 > 0], p99[p99 > 0], "s:", color="#2ca02c", alpha=0.6, label="USDT/USD: 99th percentile |move| (0 at 1 s)")
     for xi, s in zip(x, ht["beta_share_of_btc_std"]):

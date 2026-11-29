@@ -19,7 +19,7 @@ def _setup_logging(log_dir: Path, name: str) -> None:
     sh = logging.StreamHandler(sys.stdout)
     sh.setFormatter(fmt)
     root.addHandler(sh)
-    # Why rotating file: launchd/systemd capture stdout, but a local log file
+    # A rotating file: launchd/systemd capture stdout, but a local log file
     # survives a service manager restart and is what `audit` points you to.
     fh = logging.handlers.RotatingFileHandler(log_dir / f"{name}.log", maxBytes=20_000_000, backupCount=5)
     fh.setFormatter(fmt)
@@ -105,7 +105,7 @@ def cmd_replay(args) -> int:
 
     cfg = load_config(args.config)
     data_dir = Path(args.data) if args.data else cfg.data_dir
-    # Why --date as the default window: one UTC day is the unit the audit and the
+    # --date as the default window: one UTC day is the unit the audit and the
     # Parquet layout use; --t0/--t1 narrow or override it.
     day = datetime.strptime(args.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     t0 = parse_ts(args.t0) if args.t0 else int(day.timestamp() * NS)
@@ -133,7 +133,7 @@ def cmd_quality(args) -> int:
     day = datetime.strptime(args.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     t0 = parse_ts(args.t0) if args.t0 else int(day.timestamp() * NS)
     t1 = parse_ts(args.t1) if args.t1 else int((day + timedelta(days=1)).timestamp() * NS)
-    # Why reports/<date> by default: one folder per day holds the replay, the
+    # reports/<date> by default: one folder per day holds the replay, the
     # report and the strict windows every later analysis starts from.
     out = Path(args.out) if args.out else Path("reports") / args.date
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
@@ -159,7 +159,7 @@ def cmd_shape(args) -> int:
     day = datetime.strptime(args.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     t0 = parse_ts(args.t0) if args.t0 else int(day.timestamp() * NS)
     t1 = parse_ts(args.t1) if args.t1 else int((day + timedelta(days=1)).timestamp() * NS)
-    # Why reports/<date>/shape by default: next to the quality report and the
+    # reports/<date>/shape by default: next to the quality report and the
     # strict windows it reads, one folder per day.
     qdir = Path(args.quality_dir) if args.quality_dir else Path("reports") / args.date
     out = Path(args.out) if args.out else qdir / "shape"
@@ -176,7 +176,7 @@ def cmd_vol(args) -> int:
 
     cfg = load_config(args.config)
     data_dir = Path(args.data) if args.data else cfg.data_dir
-    # Why a separate --spot-data: the laptop dataset has the Polymarket books of the clean
+    # A separate --spot-data: the laptop dataset has the Polymarket books of the clean
     # block but no Binance tables; those live in the VPS copy.
     out = Path(args.out) if args.out else Path("reports") / args.date / "vol"
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
@@ -200,7 +200,7 @@ def cmd_vol(args) -> int:
 def cmd_fair(args) -> int:
     from .fair.run import FairConfig, run_fair
 
-    # Why per-day folders under --root: each day needs its replay, strict windows and σ
+    # Per-day folders under --root: each day needs its replay, strict windows and σ
     # (`polymm quality` + `polymm vol` with --out <root>/<date>); fair reads them, and the
     # first date is training only (walk-forward).
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
@@ -215,7 +215,7 @@ def cmd_fair(args) -> int:
 def cmd_markouts(args) -> int:
     from .markouts.run import MarkoutConfig, run_markouts
 
-    # Why on top of the fair day folders: markouts must use the same rebuilt books and clean
+    # On top of the fair day folders: markouts must use the same rebuilt books and clean
     # windows as the fair value they are measured against; the first date is training only
     # (it fixes τ* and trains the first model fold).
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
@@ -231,7 +231,7 @@ def cmd_markouts(args) -> int:
 def cmd_queue(args) -> int:
     from .queue.run import QueueConfig, run_queue
 
-    # Why on top of the markouts output: probe fills are scored with the same walk-forward fair
+    # On top of the markouts output: probe fills are scored with the same walk-forward fair
     # series (reports/markouts/<date>/fair_oos.parquet) and markout engine as the stage-4 fills.
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
     qc = QueueConfig(dates=sorted(args.dates), fair_root=Path(args.fair_root), markouts_root=Path(args.markouts_root),
@@ -246,7 +246,7 @@ def cmd_queue(args) -> int:
 def cmd_rewards(args) -> int:
     from .rewards.run import RewardsConfig, run_rewards
 
-    # Why --sample: only the current reward configuration and books are published, so the screen
+    # --sample: only the current reward configuration and books are published, so the screen
     # needs live REST snapshots (each ~20 s over ~11k markets); the daily refresh takes a few.
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
     rc = RewardsConfig(dates=sorted(args.dates), fair_root=Path(args.fair_root), queue_root=Path(args.queue_root), out=Path(args.out),
@@ -260,7 +260,7 @@ def cmd_rewards(args) -> int:
 def cmd_sim(args) -> int:
     from .sim.run import SimConfig, run_sim
 
-    # Why on top of stages 3–6: the engine replays stage 5's level streams and queue model, the fair
+    # On top of stages 3–6: the engine replays stage 5's level streams and queue model, the fair
     # value is stage 3's walk-forward series moved by every Binance tick, rung 4 reads stage-5 probes
     # of earlier days, rung 5 scores rewards with stage 6's rules.
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
@@ -276,7 +276,7 @@ def cmd_sim(args) -> int:
 def cmd_diagnose(args) -> int:
     from .sim.diagnose import run
 
-    # Why on top of `polymm sim`: it diagnoses the settings the simulator's walk-forward selected,
+    # On top of `polymm sim`: it diagnoses the settings the simulator's walk-forward selected,
     # on the same days and inputs (D-034).
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
     R = run(sim_root=Path(args.sim_root), out=Path(args.out), plot_dir=None if args.no_plots else Path(args.plots_out))
@@ -287,7 +287,7 @@ def cmd_diagnose(args) -> int:
 def cmd_dashboard(args) -> int:
     from .dashboard import build
 
-    # Why a separate command: the research dashboard reads ONE JSON file; this gathers the
+    # A separate command: the research dashboard reads ONE JSON file; this gathers the
     # latest fair-value and markout outputs, row counts, checks and tests into it.
     out = Path(args.out)
     d = build(Path("."), out, Path(args.fair_root), Path(args.markouts_root),

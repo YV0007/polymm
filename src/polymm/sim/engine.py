@@ -39,7 +39,7 @@ Every rung keeps the inventory limit |q| ≤ qmax (a risk limit, not a strategy)
 
 One decision per instant (D-038): market events that share a receive timestamp (a book update and
 the fair-value tick it causes, the several level updates of one message) are all applied before
-the strategy runs once on the final state. Why: deciding after each of them sent an order on a
+the strategy runs once on the final state. Deciding after each of them sent an order on a
 half-updated state and the 20 ms rate limiter then blocked the correction.
 """
 from __future__ import annotations
@@ -168,7 +168,7 @@ def run_segment(el_t, el_s, el_pk, el_cons, el_res, el_L, el_addt, el_tord,
     f_cxp = np.zeros(maxf, np.bool_)     # our cancel of this order was already in flight
     f_tarr = np.zeros(maxf, np.int64)    # when the order reached the book
     f_tsend = np.zeros(maxf, np.int64)   # when we decided to send it
-    # Why a separate cancel latency: the oracle "instant cancel" isolates the cancel race
+    # A separate cancel latency: the oracle "instant cancel" isolates the cancel race
     cx_lat = lat_ms if cx_lat_ms < 0 else cx_lat_ms
     nf = 0
     # outputs: orders
@@ -198,7 +198,7 @@ def run_segment(el_t, el_s, el_pk, el_cons, el_res, el_L, el_addt, el_tord,
     pull_b_until = np.int64(-1)
     pull_a_until = np.int64(-1)
     pending = False  # a decision owed once the last market event of this instant is applied
-    last_act_b = np.int64(0)  # Why 0, not -BIG: t − (−BIG) overflows int64
+    last_act_b = np.int64(0)  # 0, not -BIG: t − (−BIG) overflows int64
     last_act_a = np.int64(0)
     next_timer = t0
     req_ns = np.int64(prm[P_REQ_MS] * MS)
@@ -484,7 +484,7 @@ def run_segment(el_t, el_s, el_pk, el_cons, el_res, el_L, el_addt, el_tord,
             tau = (t_end - t) / NSL
             if rung >= 2:
                 sk = q * prm[P_GAMMA] * v2 * tau
-                # Why a cap: σ_p²·(T − t) has a fat tail (p90 5× the median); an uncapped lean can
+                # A cap: σ_p²·(T − t) has a fat tail (p90 5× the median); an uncapped lean can
                 # push a quote far through the book, which is a taker exit, not a skew (audit 1)
                 if sk > SKEW_CAP:
                     sk = SKEW_CAP
@@ -495,7 +495,7 @@ def run_segment(el_t, el_s, el_pk, el_cons, el_res, el_L, el_addt, el_tord,
             if rung == 5:
                 # rewards: join the best price while it is on our side of r and within h of it
                 # (inside the reward band when h = v/2); otherwise rest at r ∓ h, which still scores.
-                # Why 0 ≤ r − bid: a best bid ABOVE r would have us buy above fair (audit 2)
+                # 0 ≤ r − bid: a best bid ABOVE r would have us buy above fair (audit 2)
                 rk = r * 1000.0
                 jb = 0.0 <= rk - bid <= prm[P_H] * 10.0
                 ja = 0.0 <= ask - rk <= prm[P_H] * 10.0

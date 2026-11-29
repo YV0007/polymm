@@ -48,7 +48,7 @@ def build_day(date: str, cfg: MarkoutConfig, idx: pl.DataFrame, fees: pl.DataFra
         log.warning("%s: no fair series at %s; fair-reference markouts will be empty", date, fp)
     f, chk = build_fills(date, dd, root, idx, fees, tob, fair)
     f = add_markouts(f.filter(pl.col("clean")), tob, fair)
-    # Why keep sign-inconsistent fills out of the statistics: if the trade did not print at the
+    # Sign-inconsistent fills stay out of the statistics: if the trade did not print at the
     # prior touch on its stated side, either our pre-trade book or the side is off, and the
     # markout's sign is not trustworthy. 2.3 % on 11-07; the share is reported every run.
     chk["used"] = int(f["sign_ok"].sum())

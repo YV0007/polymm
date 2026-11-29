@@ -10,9 +10,9 @@ reading only that stage's own report files (never recomputing research). `polymm
 imports every `polymm.<pkg>.card` it finds, validates each card and puts them all under the
 `cards` key of the dashboard file; the page draws any card with one generic renderer.
 
-Why this shape:
+Design:
 - **No shared file to edit.** Four sections (D-055 … D-060) waited for days because every new
-  section meant editing `dashboard.py` and the page, which another chat was always changing.
+  section meant editing `dashboard.py` and the page, which were always being changed in parallel.
   A stage now adds a card by adding a file inside its own package.
 - **Replace, not accumulate.** A card has one id; a rerun of the stage rebuilds it and the new
   numbers replace the old ones on the page. The old ones are not lost: every dashboard build is
@@ -60,7 +60,7 @@ _OPTIONAL = {"kpis", "charts", "tables", "next", "limits"}
 
 def clean(v):
     """JSON-safe scalar: NaN/inf → None, floats rounded to 6 significant digits.
-    Why: the dashboard file is written with allow_nan=False (a NaN would break the page's JSON
+    The dashboard file is written with allow_nan=False (a NaN would break the page's JSON
     parse), and 15-digit floats only bloat the file and the git log of it."""
     if isinstance(v, float):
         if not math.isfinite(v):
@@ -70,7 +70,7 @@ def clean(v):
 
 
 def read_csv(path: Path) -> list[dict]:
-    """Rows of a CSV with numbers parsed. Why not polars here: cards read tiny summary tables and
+    """Rows of a CSV with numbers parsed. Not polars here: cards read tiny summary tables and
     must keep working even where a column is mixed text/number (e.g. 'inf' bucket edges)."""
     out = []
     with open(path, newline="") as f:
@@ -162,7 +162,7 @@ def validate(card: dict) -> list[str]:
 
 
 def builders() -> list[str]:
-    """Every `polymm.<pkg>.card` module. Why discovery instead of a list: adding a card must not
+    """Every `polymm.<pkg>.card` module. Discovery instead of a list: adding a card must not
     need an edit anywhere outside the stage's own package (see module docstring)."""
     import polymm
     out = []
@@ -175,7 +175,7 @@ def builders() -> list[str]:
 def collect(repo: Path, previous: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
     """Build every card. Returns (cards, checks).
 
-    Why fall back to the previous card on failure: a builder can break when a report file moves;
+    Falling back to the previous card on failure: a builder can break when a report file moves;
     the page should then keep showing the last good card, flagged as stale by a failed check,
     rather than silently drop a result."""
     prev = {c["id"]: c for c in previous or []}

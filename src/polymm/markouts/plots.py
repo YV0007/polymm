@@ -35,7 +35,7 @@ def make_plots(F: pl.DataFrame, T: dict, tstar: dict, out: Path) -> None:
     for ax, fam in zip(axes[0], fams):
         x = s.filter(pl.col("family") == fam)
         for ref, col, name in (("fair", BLUE, "fair-value reference"), ("mid", ORANGE, "mid reference")):
-            # Why drop thin points: a 15m fill only reaches 900 s if it traded before its window
+            # Thin points are dropped: a 15m fill only reaches 900 s if it traded before its window
             # opened; a handful of clusters gives an error bar that only squashes the axis.
             r = x.filter((pl.col("ref") == ref) & pl.col("tau").is_not_null() & (pl.col("n_clusters") >= 30)).sort("tau")
             pos = [order.index(t) for t in r["tau"].to_list() if t in order]

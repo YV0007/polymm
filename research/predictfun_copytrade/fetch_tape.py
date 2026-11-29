@@ -29,7 +29,7 @@ MAX_PAGES = int(os.environ.get("MAX_PAGES_PER_WINDOW", "40"))
 # Markets that are not series rounds are always included.
 TAPE_MAX_MARKETS = int(os.environ.get("TAPE_MAX_MARKETS", "1500"))
 SEED = int(os.environ.get("TAPE_SEED", "7"))
-# Why: a refresh must not redraw the original 1,500-market sample (rng.sample over a longer list picks
+# A refresh must not redraw the original 1,500-market sample (rng.sample over a longer list picks
 # different markets). TAPE_SINCE limits the draw to markets whose first fill is at or after this ISO time,
 # and the sample is saved under its own name, so the old sample and its tape stay valid.
 TAPE_SINCE = os.environ.get("TAPE_SINCE")

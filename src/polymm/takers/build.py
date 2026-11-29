@@ -5,7 +5,7 @@
     Data API taker rows (hash -> wallet, side, token)                              │
     Binance spot trades, venue clock (price at t ± Δ)                              ─┘
 
-Why build on the stage 4 table and not from raw: its pre-trade book, YES-equivalent sign and the
+Built on the stage 4 table and not from raw: its pre-trade book, YES-equivalent sign and the
 mids 1 … 60 s later are audited (D-024, D-045); this study only adds WHO took and WHAT BTC DID.
 
 Clocks (D-046): the fill time is Polymarket's own match time `t_exch_ms` (our receive stamp is
@@ -37,7 +37,7 @@ import polars as pl
 log = logging.getLogger(__name__)
 
 FAMILY = "btc_15m"
-# Why this grid: fine below 1 s to see the reaction time of fast takers (S1 found Polymarket's own
+# The grid: fine below 1 s to see the reaction time of fast takers (S1 found Polymarket's own
 # dead time at 150–220 ms), then coarser out to 60 s to catch trend followers and the plateau.
 PRE_MS = (50, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000, 15000, 30000, 60000)
 POST_MS = (100, 250, 500, 1000, 2000, 5000, 15000, 60000)
@@ -75,7 +75,7 @@ def load_takers(trades: Path) -> pl.DataFrame:
         pl.col("transaction_hash").alias("tx_hash"), pl.col("proxy_wallet").alias("wallet"), pl.col("size").alias("api_size"),
         pl.col("side").alias("api_side"), pl.col("outcome").alias("api_outcome"), pl.col("token_id").alias("api_token"),
         pl.col("timestamp").alias("api_ts")).collect()
-    # Why unique on hash: the API gives exactly one taker row per transaction (checked: 0 duplicates),
+    # Unique on hash: the API gives exactly one taker row per transaction (checked: 0 duplicates),
     # but a repeated download page could duplicate a row; keep one
     return t.unique(subset=["tx_hash"])
 
@@ -89,7 +89,7 @@ def binance_day(bn_hist: Path, bn_raw: Path, d: str) -> pl.DataFrame | None:
         z = bn_raw / f"BTCUSDT-trades-{d}.zip"
         if not z.exists():
             return None
-        # Why read the zip directly: the parsed copy (`spot_trades_hist`) stops at 11-13 and belongs to
+        # The zip is read directly: the parsed copy (`spot_trades_hist`) stops at 11-13 and belongs to
         # another pipeline; the official daily file is the same data with a µs venue stamp
         with zipfile.ZipFile(z) as zf:
             name = zf.namelist()[0]

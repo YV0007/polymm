@@ -20,7 +20,7 @@ settlement average — and the two observed inputs move the value as they arrive
     x(t) = x_book(t) + w_k · [x_model(S_t; k) + off_k − x_book(t)]
 
 At t = k·1 s this is stage 3's number exactly (checked on every day, `fair_grid_reproduced`).
-Why (D-036, lever 1a): the fair value is ~92 % book, and the stage-7 diagnosis found the
+D-036, lever 1a: the fair value is ~92 % book, and the stage-7 diagnosis found the
 strategy quoting off a book state up to 1 s old while the touch had moved; the sweep that
 fills us is often the one the frozen book part has not seen yet. `fair_mode="sec"` keeps
 the old stream (book held per second, Binance ticks only) for A/B runs on the same engine.
@@ -61,7 +61,7 @@ def fair_seconds(dates: list[str], fair_root: Path, spot_root: Path, out: Path, 
     needs (the anchor, the Stoikov book value, the model inputs) and the day's Stoikov table.
     Same fold rule as markouts.fair_oos (day d uses parameters fitted on the days before it; the
     first day uses its own fit), so the grid values equal fair_oos exactly.
-    Why on `walk_forward` (D-035, D-038): the first version stacked every day's input grid in
+    Built on `walk_forward` (D-035, D-038): the first version stacked every day's input grid in
     memory and refitted on the stack per fold (5.2 GB at 5 days, growing by a day each day);
     the helper keeps one day plus ~85 MB of fit rows per past day."""
     from ..fair.walk import walk_forward
@@ -125,7 +125,7 @@ def _btc_rows(fs: pl.DataFrame) -> pl.DataFrame:
 
 def book_events(tob: pl.DataFrame, assets: list[str]) -> pl.DataFrame:
     """The instants a token's touch changed (price or size on either side); the first row of a
-    token counts. Why not every update: a day has ~28 M valid BTC 15m updates and ~5 M touch
+    token counts. Not every update: a day has ~28 M valid BTC 15m updates and ~5 M touch
     changes; an update that changes nothing at the touch cannot move the book value."""
     tb = tob.filter(pl.col("yes").is_in(assets)).select("yes", "t", *TOUCH).sort("yes", "t")
     ch = pl.any_horizontal([(pl.col(c) != pl.col(c).shift(1).over("yes")).fill_null(True) for c in TOUCH])
@@ -149,7 +149,7 @@ def fair_ticks(fs: pl.DataFrame, spot: pl.DataFrame, tob: pl.DataFrame | None = 
     else:
         ticks = _spot_ticks_only(fs, spot)
     out = pl.concat([sec_rows, ticks]).rename({"p_fair": "p"}).drop_nulls("p").sort("yes", "t")
-    # Why drop a tick that leaves the price unchanged: it would only cost the engine a decision
+    # A tick that leaves the price unchanged is dropped: it would only cost the engine a decision
     unchanged = (pl.col("t") % NS != 0) & (pl.col("p") == pl.col("p").shift(1).over("yes"))
     out = out.filter(~unchanged.fill_null(False))
     if info is not None:
@@ -175,7 +175,7 @@ def _event_ticks(fs: pl.DataFrame, spot: pl.DataFrame, tob: pl.DataFrame, stoiko
         return B.head(0).select("yes", pl.col("sec").alias("t"), "p_fair", "v2")
     assets = B["yes"].unique().to_list()
     tb = book_events(tob, assets).with_columns(pl.lit(0, pl.Int8).alias("src"))
-    # Why every second of the token's span, not only its grid seconds: a second without a grid row
+    # Every second of the token's span, not only its grid seconds: a second without a grid row
     # (one-sided book) still has Binance ticks, and the next grid second's S is the latest of them
     span = (B.group_by("yes").agg(pl.col("sec").min().alias("s0"), pl.col("sec").max().alias("s1"))
             .select("yes", pl.int_ranges("s0", pl.col("s1") + 1).alias("sec")).explode("sec"))
@@ -183,7 +183,7 @@ def _event_ticks(fs: pl.DataFrame, spot: pl.DataFrame, tob: pl.DataFrame, stoiko
           .select("yes", "t", "S_t", pl.col("t").alias("t_sp")).with_columns(pl.lit(1, pl.Int8).alias("src")))
     # check rows: the stream evaluated at the whole seconds must give the grid's own value
     wk = B.select("yes", (pl.col("sec") * NS).alias("t")).with_columns(pl.lit(2, pl.Int8).alias("src"))
-    # Why forward fill over the token's whole day (book rows before the first grid second too):
+    # Forward fill over the token's whole day (book rows before the first grid second too):
     # the state at a tick is the last touch and the last Binance mid at or before it, whenever they
     # arrived; a Binance row before the token's first spot row falls back to the grid's S(k) below
     ev = (pl.concat([tb, sp, wk], how="diagonal_relaxed").sort("yes", "t", "src")
@@ -197,7 +197,7 @@ def _event_ticks(fs: pl.DataFrame, spot: pl.DataFrame, tob: pl.DataFrame, stoiko
         logit((pl.col("bid") + pl.col("ask")) / 2).alias("x_mid"),
         (I * 10).floor().clip(0, 9).cast(pl.Int8).alias("imb_b"),
         pl.when(spread < 0.0095).then(0).otherwise((spread * 100).round().clip(1, 3)).cast(pl.Int8).alias("spr_b"),
-        # Why the 5 s rule: the grid (fair.inputs.spot_grid) falls back to the history trade tape when
+        # The 5 s rule: the grid (fair.inputs.spot_grid) falls back to the history trade tape when
         # the last live quote is older than 5 s (a Binance feed gap); the stream does the same, by
         # taking the grid second's S, so the two agree at every whole second
         pl.when((pl.col("t") - pl.col("t_sp")) <= 5 * NS).then(pl.col("S_t")).otherwise(pl.col("S")).alias("S_t"))
@@ -218,7 +218,7 @@ def _event_ticks(fs: pl.DataFrame, spot: pl.DataFrame, tob: pl.DataFrame, stoiko
         info["fair_grid_reproduced_rows"] = chk.height
         info["book_ticks"] = int((ev["src"] == 0).sum())
         info["spot_ticks"] = int((ev["src"] == 1).sum())
-    # Why keep the last row per instant: a book row and a Binance row at the same t are one
+    # The last row per instant is kept: a book row and a Binance row at the same t are one
     # instant; the later one in (t, src) order carries both states
     return (ev.filter(pl.col("src") < 2).unique(["yes", "t"], keep="last").filter(pl.col("t") % NS != 0)
             .select("yes", "t", pl.col("p").alias("p_fair"), "v2"))
@@ -229,7 +229,7 @@ def _event_ticks(fs: pl.DataFrame, spot: pl.DataFrame, tob: pl.DataFrame, stoiko
 # ------------------------------------------------------------------------------------------------
 def feed_lag_extra(root: Path, date: str, assets: list[str]) -> pl.DataFrame:
     """(sec, extra_ms): median Polymarket feed lag in that second minus the normal 12 ms, ≥ 0.
-    Why the median per second, used for the NEXT second: it is what we could have observed
+    The median per second, used for the NEXT second: it is what we could have observed
     (no lookahead), and bursts last seconds, not milliseconds."""
     fs = glob.glob(str(root / "events" / "book_events" / f"dt={date}" / "*" / "*.parquet"))
     if not fs:
@@ -269,7 +269,7 @@ def load_sim_day(date: str, fair_root: Path, data_dirs: list[Path], spot_root: P
     st = pl.read_parquet(st_path) if st_path.exists() else None
     info: dict = {"fair_mode": fair_mode, "btc_lead_ms": btc_lead_ms}
     ticks = fair_ticks(fs, _spot_ticks(spot_root, date), D["tob"], st, mode=fair_mode, btc_lead_ms=btc_lead_ms, info=info)
-    # Why drop mid / micro of the book stream here: the engine and the diagnosis read only t, the
+    # mid / micro of the book stream are dropped here: the engine and the diagnosis read only t, the
     # touch (prices and sizes); the two columns are 16 B on ~80 M rows a day (~1.3 GB of the day's
     # resident memory) and nothing downstream reads them. bid / ask stay for `refair` (oracles).
     tob = D["tob"].drop([c for c in ("mid", "micro") if c in D["tob"].columns])

@@ -37,7 +37,7 @@ for lo, hi in zip(edges[:-1], edges[1:]):
 # (ii) neighbour model: if a TRAINING fill in the same market lies within `tol` seconds of the test fill, predict its target;
 #      otherwise fall back to the cell model. High capacity: it can memorise. Memorising is what a leaky split rewards.
 r_edges = np.quantile(f["r_pre_1000"].to_numpy(), np.linspace(0, 1, 41))[1:-1]
-f = f.with_columns(pl.Series("rb", np.searchsorted(r_edges, f["r_pre_1000"].to_numpy())),   # Why: searchsorted = quantile bin id
+f = f.with_columns(pl.Series("rb", np.searchsorted(r_edges, f["r_pre_1000"].to_numpy())),   # Searchsorted = quantile bin id
                    (pl.col("tte_s") // 60).cast(pl.Int32).alias("tb"))
 
 
@@ -49,7 +49,7 @@ def predict_cells(train: pl.DataFrame, test: pl.DataFrame) -> np.ndarray:
 def window_mean(key: np.ndarray, y: np.ndarray, w: np.ndarray, lo_ms: int, hi_ms: int) -> tuple[np.ndarray, np.ndarray]:
     """For every row, the mean of y over rows with key in [key + lo, key + hi] and w = 1, excluding the row itself.
 
-    Why cumsum + searchsorted: window sums over a sorted axis in O(n log n) with no Python loop. `key` is the time in ms
+    cumsum + searchsorted: window sums over a sorted axis in O(n log n) with no Python loop. `key` is the time in ms
     plus a huge per-market offset, so windows never cross markets.
     """
     cs_y, cs_w = np.concatenate([[0.0], np.cumsum(y * w)]), np.concatenate([[0.0], np.cumsum(w)])
@@ -100,7 +100,7 @@ for d in days[3:]:
     c, n, share = score(tr, te)
     big = te.filter(pl.col("r_pre_1000").abs() >= 5)
     jump = big.height / te.height * 100
-    sq_share = (big["tM60"] ** 2).sum() / (te["tM60"] ** 2).sum() * 100   # Why: squared error is what R² counts; who owns it?
+    sq_share = (big["tM60"] ** 2).sum() / (te["tM60"] ** 2).sum() * 100   # Squared error is what R² counts; who owns it?
     rows.append((d, c, n, share, te.height, jump, sq_share))
 wf = pl.DataFrame(rows, schema=["day", "r2_cell", "r2_nb", "nb_share", "n", "pct_fills_after_5bp", "pct_sq_after_5bp"], orient="row")
 
@@ -125,7 +125,7 @@ def embargo_demo(h_ms: int) -> None:
     tr1 = ff.filter(pl.col("t_exch_ms") < pl.col("cut") - h_ms).drop("cut")       # embargo of one horizon
     global predict_cells
     keep = predict_cells
-    predict_cells = lambda train, test: np.full(test.height, train["tM60"].mean())  # Why: isolate the leak from the cell model
+    predict_cells = lambda train, test: np.full(test.height, train["tM60"].mean())  # Isolate the leak from the cell model
     yhat0, y, share = predict_neighbour(tr0, te, -h_ms, 0)
     yhat1, _, _ = predict_neighbour(tr1, te, -h_ms, 0)
     predict_cells = keep

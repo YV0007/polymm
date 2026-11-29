@@ -1,6 +1,6 @@
 # The judge: how to read its numbers
 
-> Reading map for the fair-value harness (Notion "Harness walkthrough", items D10–D14). Written before any number exists so that the
+> Reading map for the fair-value harness (judge items D10–D14). Written before any number exists so that the
 > interpretation is fixed in advance. Architecture: `research/fv_architecture.md`; fitter: `research/fv_fitting_machine.md`;
 > cards: `learning/L002` (walk-forward), `learning/L003` (ridge). Dated 2026-11-20.
 

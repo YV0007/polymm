@@ -47,7 +47,7 @@ def test_tick_bin_handles_float_noise_and_sub_tick():
 
 
 def test_time_shares_weights_by_duration_not_by_event_count():
-    # Why: 9 changes in the first second and one state held for 9 s afterwards;
+    # 9 changes in the first second and one state held for 9 s afterwards;
     # a row count would say 90 % "busy", time says 10 %.
     ts = [T0 * NS + i * 100_000_000 for i in range(10)]  # 10 events, 0.1 s apart
     state = ["busy"] * 9 + ["quiet"]

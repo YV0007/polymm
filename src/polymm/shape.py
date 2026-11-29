@@ -15,18 +15,18 @@ Inputs are the replay's derived tables (`depth_1s`, `events_labeled`) plus the r
 that `polymm quality` wrote (`clean_windows_strict.parquet`). If those are missing
 the quality step (and the replay it needs) is run first.
 
-Why the 1-second grid and not `tob`: `tob` has a row per event, so averaging over
+The 1-second grid and not `tob`: `tob` has a row per event, so averaging over
 rows over-weights busy minutes. `depth_1s` is an as-of sample of the book at every
 whole second, so every second of clean time weighs the same; a share of grid rows
 is a time share (to 1 s resolution) and a quantile over grid rows is a
 time-weighted quantile. 2.9 M rows for an 11-hour block, versus 42 M `tob` rows.
 
-Why outcome-0 tokens only for book statistics: the YES and NO books are mirror
+Outcome-0 tokens only for book statistics: the YES and NO books are mirror
 images (quality report: 100 % mirrored on the grid), so counting both doubles
 every sample without adding information. Trades are stored once per fill on the
 taker's token, so they are read from both tokens and re-expressed in the YES frame.
 
-Why "per market" rates: an add on the YES book is the same order as an add on the
+"Per market" rates: an add on the YES book is the same order as an add on the
 NO book, so flow is counted on the outcome-0 token and divided by its clean
 seconds; "per token" and "per market" are the same number here.
 """
@@ -49,7 +49,7 @@ from .replay import NS
 
 log = logging.getLogger(__name__)
 
-# Why 0.01 everywhere: all three families are 1-cent markets; Polymarket switches
+# 0.01 everywhere: all three families are 1-cent markets; Polymarket switches
 # a market to 0.001 only while its price sits beyond 0.96 / 0.04. One cent is the
 # floor a quoter faces in the range where quoting makes sense, so "ticks" means
 # cents throughout and a sub-cent spread lands in the "<1" bin.
@@ -72,7 +72,7 @@ FAMILY_ORDER = ["btc_15m", "btc_daily_ladder", "fed_dec_2026"]
 
 
 def tick_bin(spread: float | None, tick: float = TICK) -> str | None:
-    """Spread -> one of SPREAD_BINS. Why round to 0.1 tick first: spreads are
+    """Spread -> one of SPREAD_BINS. Rounded to 0.1 tick first: spreads are
     sums of floats (0.53 - 0.52 = 0.010000000000000009) and must not fall into
     the wrong bin because of the last binary digit."""
     if spread is None or not math.isfinite(spread):
@@ -109,7 +109,7 @@ def group_sweeps(tr: pl.DataFrame, gap_ns: int = SWEEP_GAP_NS, tick: float = TIC
     """Group trade messages into taker orders: same asset and taker side, each
     message within `gap_ns` of the previous one. Returns one row per group.
 
-    Why time proximity and not transaction_hash: in this feed every trade message
+    Time proximity and not transaction_hash: in this feed every trade message
     has its own hash (quality report §4 item 6), and one taker order that walks
     several levels or several makers prints one message per maker, a few ms
     apart. 50 ms is far above the intra-order spacing (sub-ms to a few ms) and far
@@ -144,7 +144,7 @@ def detect_jumps(grid: pl.DataFrame, horizon_s: int, tick: float = TICK) -> pl.D
     s = grid.sort(["asset_id", "win", "sec"])
     s = s.with_columns(pl.col("sec").shift(horizon_s).over(["asset_id", "win"]).alias("sec_prev"),
                        pl.col("mid").shift(horizon_s).over(["asset_id", "win"]).alias("mid_prev"))
-    # Why shift by horizon rows and check the second: the grid has one row per
+    # Shift by horizon rows and check the second: the grid has one row per
     # second while a book is live, so row-shift == time-shift unless rows are
     # missing; the check on sec_prev drops any pair that spans a hole.
     out = s.filter((pl.col("sec_prev") == pl.col("sec") - horizon_s))
@@ -160,10 +160,10 @@ def implied_btc(ladder: pl.DataFrame, min_hours: float = 1.0) -> pl.DataFrame:
     YES mid crosses 0.5, linearly interpolated between the two bracketing strikes.
 
     `ladder` columns: minute (epoch minutes), end_s (expiry), strike, mid.
-    Why from the ladder and not from Binance: the laptop block has no spot feed
+    From the ladder and not from Binance: the laptop block has no spot feed
     and the VPS day has 16 minutes of it; the ladder itself says where the market
     puts BTC, which is exactly what "moneyness" should be measured against.
-    Why prefer expiries at least `min_hours` away: close to expiry the ladder is
+    Expiries at least `min_hours` away are preferred: close to expiry the ladder is
     a step function (0.01 / 0.99) and the interpolation has nothing to interpolate.
     Returns (minute, btc); minutes with no bracketing pair are absent."""
     if ladder.height == 0:
@@ -237,7 +237,7 @@ def bucket_sql(sec: str) -> str:
 
 def _depth_sql(side: str, k: int, usd: bool) -> str:
     """Sum of level sizes (or $) on `side` within k ticks of mid, over the 5 stored levels.
-    Why "within k ticks of mid" and not "k levels": a book with a hole at the
+    "Within k ticks of mid" and not "k levels": a book with a hole at the
     second level is thinner than one without, and only a price-distance measure
     sees that. Level j counts if its price is at most k ticks from the mid; the
     1e-9 absorbs float noise. With 5 stored levels this is a lower bound when the
@@ -298,7 +298,7 @@ def define_views(con: duckdb.DuckDBPyConnection) -> None:
     `ev`:    adds and cancels of outcome-0 tokens inside strict windows.
     `evd`:   size decreases of ALL tokens inside strict windows (for trade-vs-queue).
     `tr`:    trades of all tokens inside their own strict windows, YES-frame side.
-    Why ASOF joins: a token's strict windows are disjoint and sorted, so the
+    ASOF joins: a token's strict windows are disjoint and sorted, so the
     window with the latest t_start <= ts is the only candidate; ASOF finds it in
     one pass instead of a range join."""
     con.execute("""
@@ -354,7 +354,7 @@ def define_views(con: duckdb.DuckDBPyConnection) -> None:
 
 def load_rewards(data_dir: Path) -> pl.DataFrame:
     """asset_id -> rewards_min_size, rewards_max_spread, rate_per_day (latest non-null
-    value in the markets table). Why separate from `load_assets`: quality does not
+    value in the markets table). Separate from `load_assets`: quality does not
     need these; the per-market table does (a reward pool changes what a quote is worth)."""
     files = sorted((data_dir / "reference" / "markets").rglob("*.parquet"))
     schema = {"asset_id": pl.String, "rewards_min_size": pl.Float64, "rewards_max_spread": pl.Float64, "rate_per_day": pl.Float64}
@@ -388,7 +388,7 @@ def market_stats(con: duckdb.DuckDBPyConnection, family: str, orders: pl.DataFra
     if orders.height:
         o = orders.join(_df(con, "select asset_id, condition_id from ctx"), on="asset_id", how="left")
         cond = _df(con, "select asset_id, condition_id from ctx")
-        # Why by condition: taker orders print on the taker's token, so both tokens
+        # By condition: taker orders print on the taker's token, so both tokens
         # of a market are folded onto its outcome-0 row.
         oc = o.group_by("condition_id").agg(pl.len().alias("n_orders"), pl.col("usd").median().round(1).alias("order_usd_p50"))
         m = m.join(cond, on="asset_id", how="left").join(oc, on="condition_id", how="left").drop("condition_id") \
@@ -418,7 +418,7 @@ def add_moneyness(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
         bz = _df(con, f"""
             select ts_recv_ns // {60 * NS} as minute, avg((bid + ask) / 2) as btc
             from spot_quotes where bid is not null and bid > 0 group by 1""").with_columns(pl.lit("binance").alias("src"))
-        # Why Binance wins where present: it is the actual reference price; the
+        # Binance wins where present: it is the actual reference price; the
         # ladder-implied price is the fallback for minutes without spot data.
         btc = pl.concat([bz, btc.filter(~pl.col("minute").is_in(bz["minute"]))])
     if btc.height == 0:
@@ -506,7 +506,7 @@ def trade_vs_queue(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
 
     Each trade is matched with the nearest size decrease at its price on the side
     it consumed (taker BUY eats the SELL/ask side), within ±1 s, own token; the
-    level's `size_before` is the queue the taker found. Why not `label = 'fill'`:
+    level's `size_before` is the queue the taker found. Not `label = 'fill'`:
     the labeller over-assigns it (quality report §4 item 2); the nearest decrease
     at the exact price is the one the trade caused in 99.9 % of cases."""
     if "tr" not in _views(con):
@@ -531,7 +531,7 @@ def trade_vs_queue(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
 def flow_stats(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     """Adds and cancels per market-minute (count and shares) inside strict windows,
     per family and expiry bucket. Denominator = clean seconds of outcome-0 tokens
-    on the grid (`n_s`). Why one query for all buckets: `ev` is a 20 M-row ASOF
+    on the grid (`n_s`). One query for all buckets: `ev` is a 20 M-row ASOF
     join over `events_labeled`; the family totals are sums of the bucket rows
     (`flow_family_from_bucket`), so the table is scanned once, not twice."""
     df = _df(con, f"""
@@ -677,14 +677,14 @@ def binance_coincidence(con: duckdb.DuckDBPyConnection, jumps: pl.DataFrame) -> 
     """Share of Polymarket 1 s jumps (>= 2 ticks) preceded by a Binance range move
     in the previous 10 s, at two thresholds (0.05 % and 0.01 %), vs the base rate
     over all clean seconds with spot data; plus the range quantiles themselves.
-    Why two thresholds: on a quiet Saturday BTC moves 0.05 % in 10 s less than
+    Two thresholds: on a quiet Saturday BTC moves 0.05 % in 10 s less than
     0.1 % of the time, so the task's threshold alone would say nothing."""
     bz = _df(con, f"""
         select ts_recv_ns // {NS} as sec, arg_max((bid + ask) / 2, ts_recv_ns) as bmid
         from spot_quotes where bid is not null and bid > 0 group by 1 order by 1""")
     if bz.height < BINANCE_LOOKBACK_S + 2:
         return pl.DataFrame()
-    # Why forward-fill onto a dense grid: bookTicker quotes arrive on every change,
+    # Forward-filled onto a dense grid: bookTicker quotes arrive on every change,
     # and a quiet second must still carry the last known mid.
     dense = pl.DataFrame({"sec": pl.int_range(int(bz["sec"].min()), int(bz["sec"].max()) + 1, eager=True)})
     bz = dense.join(bz, on="sec", how="left").with_columns(pl.col("bmid").forward_fill())
@@ -869,7 +869,7 @@ def render_report(date: str, data_dir: Path, t0: int, t1: int, T: dict[str, pl.D
 
 # ---- plots -------------------------------------------------------------------------------------------
 
-# Why a fixed palette in family order: the same family must keep its colour on
+# A fixed palette in family order: the same family must keep its colour on
 # every figure and every day (dataviz rule: colour follows the entity, never the rank).
 COLORS = {"btc_15m": "#2a78d6", "btc_daily_ladder": "#eb6834", "fed_dec_2026": "#1baf7a"}
 
@@ -879,7 +879,7 @@ def plot_all(T: dict[str, pl.DataFrame], out: Path) -> list[str]:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
-    except ImportError:  # Why not fail: the tables are the deliverable, plots are a view on them
+    except ImportError:  # Not a failure: the tables are the deliverable, plots are a view on them
         log.warning("matplotlib not installed; skipping plots (uv run --with matplotlib)")
         return []
     plt.rcParams.update({"figure.dpi": 110, "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True,
@@ -1008,7 +1008,7 @@ def plot_all(T: dict[str, pl.DataFrame], out: Path) -> list[str]:
     # 7 btc15 life cycle
     p = T["btc15_profile"].filter(pl.col("bucket").str.starts_with("m"))
     fig, axes = plt.subplots(2, 3, figsize=(10, 5.2))
-    # Why the 1-tick share and not the p50 spread: the p50 is pinned at 1 tick in
+    # The 1-tick share and not the p50 spread: the p50 is pinned at 1 tick in
     # every minute; the share of time the spread is wider is where the signal is.
     p = p.with_columns((pl.col("sh_1tick") * 100).alias("pct_1tick"))
     panels = [("pct_1tick", "time at a 1-tick spread (%)"), ("depth3_usd_p50", "depth within 3 ticks, $ p50"),

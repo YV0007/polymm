@@ -7,7 +7,7 @@
     final_price 15m: finalPrice (Chainlink at window end); else null
     outcome     1 if YES/Up won, 0 if NO/Down won, null if not resolved yet
 
-Why Gamma and not our own recording: the 15-minute strike is a Chainlink value we do not
+Gamma and not our own recording: the 15-minute strike is a Chainlink value we do not
 record (paid stream), and the resolution needs the official outcome, not our guess from
 Binance. Checks (`check_reference`): finalPrice of window k equals priceToBeat of window
 k + 1; every outcome agrees with the `market_resolved` messages we recorded; every ladder
@@ -53,7 +53,7 @@ def _num(s) -> float | None:
 def load_markets(data_dirs: list[Path]) -> pl.DataFrame:
     """Distinct markets from the recorder's `markets` reference table(s), with both token ids.
 
-    Why union_by_name: early files lack `outcome_index` (added 2026-11-07); for those the
+    union_by_name: early files lack `outcome_index` (added 2026-11-07); for those the
     outcome label decides (Yes/Up = 0)."""
     globs = [str(d / "reference" / "markets" / "**" / "*.parquet") for d in data_dirs if (d / "reference" / "markets").exists()]
     q = f"""
@@ -79,7 +79,7 @@ def _fetch_event(client: httpx.Client, slug: str) -> dict | None:
 
 
 def _outcome(m: dict) -> int | None:
-    """1 if outcome 0 (Yes/Up) won. Why require umaResolutionStatus=resolved and a 1/0 pair:
+    """1 if outcome 0 (Yes/Up) won. Requires umaResolutionStatus=resolved and a 1/0 pair:
     outcomePrices of an open market are live prices, not a result."""
     if not m.get("closed"):
         return None
@@ -95,7 +95,7 @@ def _outcome(m: dict) -> int | None:
 def build_reference(data_dirs: list[Path], out_path: Path, refresh_open: bool = True) -> pl.DataFrame:
     """Fetch Gamma once per event; reuse cached rows of markets that are already resolved.
 
-    Why cache: resolved markets never change, and the 15-minute family adds ~96 events a day."""
+    Cached: resolved markets never change, and the 15-minute family adds ~96 events a day."""
     mk = load_markets(data_dirs)
     cached = pl.read_parquet(out_path) if out_path.exists() else pl.DataFrame(schema=SCHEMA)
     done = set(cached.filter(pl.col("outcome").is_not_null())["condition_id"].to_list()) if cached.height else set()
@@ -121,7 +121,7 @@ def build_reference(data_dirs: list[Path], out_path: Path, refresh_open: bool = 
                     strike, final = _num(meta.get("priceToBeat")), _num(meta.get("finalPrice"))
                     t_start = _iso_s(m.get("eventStartTime"))
                 elif fam == "btc_daily_ladder":
-                    # Why groupItemTitle first: it is the bare strike ("68,000"); the question
+                    # groupItemTitle first: it is the bare strike ("68,000"); the question
                     # text is the fallback ("... above $68,000 on November 8?").
                     strike = _num(m.get("groupItemTitle"))
                     if strike is None:

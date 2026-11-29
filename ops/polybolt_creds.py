@@ -4,11 +4,11 @@ Run it yourself, on the laptop (Austria is not geoblocked; the German VPS is):
     uv run --with eth-account --with httpx python -I ops/polybolt_creds.py
 
 What it does, and why each step is this way:
-1. Generates a fresh private key that will never hold funds. Why: the PolyBolt reference-price
+1. Generates a fresh private key that will never hold funds. The PolyBolt reference-price
    channels only need *some* CLOB credentials; a key with nothing on it has nothing to steal,
    and the account that may one day trade never touches a server.
 2. Saves the private key in the macOS login Keychain (service "polymm-polymarket-data-wallet").
-   It is never printed. Why: you can re-derive the same credentials later from it.
+   It is never printed; you can re-derive the same credentials later from it.
 3. Signs Polymarket's L1 auth message (EIP-712 "ClobAuth" on chain 137) and calls
    POST /auth/api-key, falling back to GET /auth/derive-api-key if one already exists.
 4. Pipes apiKey/secret/passphrase over ssh straight into /home/polymm/.config/polymm/polybolt.env
@@ -59,7 +59,7 @@ def main() -> None:
     key = keychain_get()
     if key is None:
         key = Account.create().key.hex()
-        # Why -U and argv: the login keychain is local to this Mac; -U updates instead of duplicating
+        # -U and argv: the login keychain is local to this Mac; -U updates instead of duplicating
         subprocess.run(["security", "add-generic-password", "-s", SERVICE, "-a", ACCOUNT_NAME, "-w", key, "-U"],
                        check=True)
         print("new data-only wallet created; private key saved in Keychain (Keychain Access →", SERVICE + ")")

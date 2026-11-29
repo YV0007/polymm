@@ -1,6 +1,6 @@
 # L006 · Reading a pass-through surface: ratio estimator, block SE, dispersion test, attribution
 
-**Thread:** statistics → conversion structure (Notion "Conversion structure — research plan", steps 0–3).
+**Thread:** statistics → conversion structure (conversion-structure research plan, steps 0–3).
 **Quick test:** `learning/L006_surface_method.py` (part 1, a sketch on made-up numbers; part 2 on `research/fv/conv_sums.parquet` once step 0 exists).
 **Status:** new.
 

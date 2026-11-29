@@ -139,7 +139,7 @@ def pass2(cfg: SimConfig, dates: list[str], idx, fs_paths, rk, configs, sel: pl.
             continue
         chosen = sel.filter(pl.col("date") == d)
         bp, fp, cp = cfg.out / d / "band_windows.parquet", cfg.out / d / "fed_windows.parquet", cfg.out / d / "checks_pass2.json"
-        # Why reuse is safe here: day k's selection uses only days < k, which never change once
+        # Reuse is safe here: day k's selection uses only days < k, which never change once
         # recorded, so a stored band for the same selected settings is the same result
         if cfg.reuse and bp.exists() and _same_run(cp, cfg):
             old = pl.read_parquet(bp)
@@ -203,7 +203,7 @@ def fed_rung(cfg: SimConfig, P: Dy.Prepared, S: dict, d: str, rk: dict) -> pl.Da
     sample (fills marked to the day's last fair value)."""
     yes = P.seg.filter(pl.col("family") == "fed_dec_2026")["yes"].unique().to_list()
     if not yes:
-        # Why: Fed recording is paused since 2026-11-13 (D-041); a day without Fed books has no rung 5
+        # Fed recording is paused since 2026-11-13 (D-041); a day without Fed books has no rung 5
         return pl.DataFrame()
     pools = RS.pools_for(cfg.data_dirs[0], yes)
     win = S["segments"].rename({"t0": "t_start", "t1": "t_last"}).select("yes", "t_start", "t_last")
@@ -242,7 +242,7 @@ def report(cfg: SimConfig, dates: list[str], configs: list[dict], W: pl.DataFram
     cf = pl.DataFrame([{k: (json.dumps(v) if isinstance(v, (list, dict)) else v) for k, v in c.items()} for c in configs], infer_schema_length=None)
     T["configs"] = cf
     # deflated Sharpe: per rung, the walk-forward test-day series; trials = every setting ever run
-    # Why without day 0: it is training only and in-sample for its own fair-value fit and value table
+    # Without day 0: it is training only and in-sample for its own fair-value fit and value table
     # (audit 8); its Sharpes would flatter the trial spread
     sr_days = dates[1:-1] or dates[:-1]
     sr_trials = X.window_stats(W.filter(pl.col("date").is_in(sr_days)), ["cfg"])["sharpe_w"].drop_nulls().to_numpy()
@@ -285,7 +285,7 @@ def report(cfg: SimConfig, dates: list[str], configs: list[dict], W: pl.DataFram
     if fed.height:
         T["fed"] = fed.group_by("date", "h").agg(*[pl.col(c).sum() for c in ("c1_spread", "c2_adverse", "c3_inventory", "c4_rebate", "c4_rewards", "pnl_hold", "pnl", "fills", "shares")],
                                                  pl.col("q_peak").max(), pl.col("mean_share").mean().alias("mean_share")).sort("date", "h")
-    # Why the checks veto: a pass alongside a failed sanity check means the engine, not the
+    # The checks veto: a pass alongside a failed sanity check means the engine, not the
     # strategy, is the likelier explanation (audit 5)
     sane = (not viol) and all(v["noisy_not_better_2se"] for v in noise_ok.values()) and \
         all((c or {}).get("do_nothing_fills", 0) == 0 for c in checks.values())

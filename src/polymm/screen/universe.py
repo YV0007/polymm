@@ -4,9 +4,9 @@
         &include_tag=true&limit=100&offset=0 … 2900          (offset > 3000 is refused: "use /markets/keyset")
     GET …/markets?slug=<coin>-updown-<window>-<t0 - k·w>&closed=any   the last 8 closed windows of each Up/Down series
 
-Why 3 000 markets by 24 h volume and not all ~12 000: the screen ranks by expected maker edge per capital, and a
+3 000 markets by 24 h volume and not all ~12 000: the screen ranks by expected maker edge per capital, and a
 market with no taker volume has no maker income to measure; the 3 000th market by volume already trades ≈ 0/day.
-Why Gamma and not the rewards snapshot: the snapshot (data_vps/reference/rewards) covers only paying markets; the
+Gamma and not the rewards snapshot: the snapshot (data_vps/reference/rewards) covers only paying markets; the
 screen must also see the families that pay nothing (BTC 15m pays nothing and is the busiest market on the venue).
 """
 from __future__ import annotations
@@ -24,9 +24,9 @@ log = logging.getLogger(__name__)
 
 GAMMA = "https://gamma-api.polymarket.com"
 UA = {"User-Agent": "polymm-research/0.1"}
-PAGE, PAGES = 100, 30   # Why 100: with include_tag=true Gamma caps a page at 100; offsets above 3 000 are refused
+PAGE, PAGES = 100, 30   # 100: with include_tag=true Gamma caps a page at 100; offsets above 3 000 are refused
 
-# Why explicit rules and not Gamma's tags alone: the tags are a flat bag ("Recurring", "Trump", "Rewards 200, 4.5, 50"),
+# Explicit rules and not Gamma's tags alone: the tags are a flat bag ("Recurring", "Trump", "Rewards 200, 4.5, 50"),
 # the slug carries the structure (btc-updown-15m-…), and one market belongs to exactly one family here.
 UPDOWN = re.compile(r"^(?P<coin>[a-z]+)-updown-(?P<win>15m|1h|4h|1d|daily|weekly|\d+m)\b")
 LEAGUES = ["NBA", "NFL", "NHL", "MLB", "EPL", "La Liga", "Serie A", "Bundesliga", "Ligue 1", "Champions League", "UCL",
@@ -95,11 +95,11 @@ WINDOW_S = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400, "daily": 86400}
 
 def updown_history(http: httpx.Client, df: pl.DataFrame, sector: dict[str, str], k_windows: int = 8) -> list[dict]:
     """The last k closed windows of every Up/Down series seen in the open universe.
-    Why: a 15-minute market is minutes old when it is "open", so its 24 h volume says nothing; the tape of the
+    A 15-minute market is minutes old when it is "open", so its 24 h volume says nothing; the tape of the
     previous windows is the family's tape. Closed markets are still served by Gamma (by slug) and the Data API."""
     rows = []
     now = time.time()
-    # Why a fixed list as well: a 15-minute market is seconds old when "open" and its 24 h volume is ≈ 0, so the
+    # A fixed list as well: a 15-minute market is seconds old when "open" and its 24 h volume is ≈ 0, so the
     # busiest series on the venue (BTC 15m, D-045) never reaches the top 2 000 by volume24hr; name the series instead
     series = {(c, w) for c in ("btc", "eth", "sol", "xrp") for w in ("15m", "1h", "4h", "1d")}
     for slug in df.filter(pl.col("family").str.starts_with("crypto_updown"))["slug"].to_list():
@@ -110,7 +110,7 @@ def updown_history(http: httpx.Client, df: pl.DataFrame, sector: dict[str, str],
         m = {"coin": coin, "win": win}
         w = WINDOW_S[win]
         t0 = int(now // w) * w
-        # Why 64 windows for BTC 15m: it is the calibration family (D-045 truth), 8 windows is one price path too few
+        # 64 windows for BTC 15m: it is the calibration family (D-045 truth), 8 windows is one price path too few
         for k in range(1, (64 if (coin, win) == ("btc", "15m") else k_windows) + 1):
             r = http.get(f"{GAMMA}/markets", params={"slug": f"{m['coin']}-updown-{m['win']}-{t0 - k * w}", "closed": "any", "include_tag": "true"})
             if r.status_code != 200 or not r.json():
@@ -135,7 +135,7 @@ def fetch_universe(out: Path, rewards_snapshot: Path | None) -> pl.DataFrame:
                 if r.status_code == 429:
                     time.sleep(float(r.headers.get("retry-after", 3)) * (attempt + 1))
                     continue
-                if r.status_code == 422:   # Why: Gamma refuses offsets past ~2 000 on this route; the tail trades ≈ 0 anyway
+                if r.status_code == 422:   # Gamma refuses offsets past ~2 000 on this route; the tail trades ≈ 0 anyway
                     ms = []
                     break
                 r.raise_for_status()

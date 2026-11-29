@@ -36,7 +36,7 @@ def attribute(fills: pl.DataFrame, fair: pl.DataFrame, seg: pl.DataFrame, rebate
                        pl.col("outcome").is_null().alias("marked"),
                        (pl.col("t") + tau * NS).alias("t_tau")))
     fr = fair.select("yes", "t", "p").sort("t")
-    # Why m at t_pre − 1 ns, strictly before the taker order: with a fair value that moves on every
+    # m at t_pre − 1 ns, strictly before the taker order: with a fair value that moves on every
     # book update (D-038) the update caused by the taker's own first trade carries the same stamp
     # as the order's start; the information we had is the value just before it
     f = f.with_columns((pl.col("t_pre") - 1).alias("_tp1"))

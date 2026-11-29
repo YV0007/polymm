@@ -62,7 +62,7 @@ ORACLES = {
     "front": {"queue_front": True},
     "colo": {"lat_ms": 0.0, "fair_lead_ms": 127.0},
     "all": {"lat_ms": 0.0, "fair_lead_ms": 1000.0, "queue_front": True},
-    # D-038: only the BTC input is known earlier; the book stays at its true time. Why a separate
+    # D-038: only the BTC input is known earlier; the book stays at its true time. A separate
     # oracle: fair_lead shifts the whole stream, book-driven ticks included, so it also "knows"
     # the next second of order flow; btc_lead is the ceiling for a faster or better BTC signal alone
     "btc_lead_127ms": {"btc_lead_ms": 127.0},
@@ -184,7 +184,7 @@ def race(fair: pl.DataFrame, tr: pl.DataFrame, seg: pl.DataFrame, jump_c: float 
     j = j.with_columns(pl.when(pl.col("dp_c") > 0).then(-1).otherwise(1).cast(pl.Int8).alias("s_hit"))
     t = tr.select("yes", pl.col("t").alias("t_tr"), pl.col("s").alias("s_hit")).sort("t_tr")
     k = j.sort("t").join_asof(t, left_on="t", right_on="t_tr", by=["yes", "s_hit"], strategy="forward")
-    # Why also look BACK: a taker who sees BTC before our feed does trades before the jump reaches
+    # Looking BACK too: a taker who sees BTC before our feed does trades before the jump reaches
     # us. A same-direction taker trade in the 500 ms BEFORE we see the jump = we were pre-empted.
     k = k.sort("t").join_asof(t.rename({"t_tr": "t_prev"}), left_on="t", right_on="t_prev", by=["yes", "s_hit"], strategy="backward")
     # control: the same look-back for trades in the OPPOSITE direction (the base rate of any trade)

@@ -5,7 +5,7 @@ for every market that appears in the `markets` reference table.
   prices       Data API /v2/prices-history         -> data/backfill/prices_hist/token_id=.../bucket=60/part-....parquet
   resolutions  Data API /v2/resolutions            -> data/reference/resolutions/resolutions.parquet (overwritten)
 
-Why idempotent: every output file name is a pure function of (market, page/range),
+Idempotent: every output file name is a pure function of (market, page/range),
 so re-running after a failure overwrites identical files instead of duplicating rows.
 """
 from __future__ import annotations
@@ -127,7 +127,7 @@ async def _trades(cfg: Config, http: httpx.AsyncClient, cond: str) -> None:
 
 
 async def _prices(cfg: Config, http: httpx.AsyncClient, token: str) -> None:
-    # Why 1m for the last 7 days only: that is the retention floor; coarser buckets
+    # 1m for the last 7 days only: that is the retention floor; coarser buckets
     # are fetched with interval=max for the whole life of the market.
     base = cfg.data_dir / "backfill" / "prices_hist" / f"token_id={token}"
     for name, params in (

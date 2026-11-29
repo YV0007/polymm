@@ -2,15 +2,15 @@
 
    data/<layer>/<table>/dt=D/hour=H/<files>   ──►  s3://<bucket>/<layer>/<table>/dt=D/hour=H/<files>
 
-Why the same path on both sides: `pl.scan_parquet("s3://bucket/feeds/tables/x/dt=*/…")` and
+The same path on both sides: `pl.scan_parquet("s3://bucket/feeds/tables/x/dt=*/…")` and
 the local scan are the same code with a different root (DATA_PLAN §6).
-Why a manifest per hour (`.uploaded.json`): the upload is resumable and auditable; a file is
+A manifest per hour (`.uploaded.json`): the upload is resumable and auditable; a file is
 listed only after the bucket confirmed its size, with the local sha256 beside it. Prune
 deletes an hour only when every file in it is in the manifest; on the VPS it runs for the
 feeds layer and, since the laptop stopped pulling (D-063), for raw/events/spot too.
 `push` is the other direction for things that are not hour partitions (the refresh's derived
 reports/ on the burst server, D-063): every file under a prefix that the bucket lacks.
-Why boto3 and not rsync/rclone: one client, in the repo, also used by `fetch`; multipart
+boto3 and not rsync/rclone: one client, in the repo, also used by `fetch`; multipart
 and retries come with it.
 `fetch` (D-072) is the laptop's and the burst server's way back: it lists the prefixes once, skips what
 is already here at the listed size, and downloads the rest 64 objects at a time, each one streamed into
@@ -88,7 +88,7 @@ def hour_dirs(root: Path, layers=DEFAULT_LAYERS):
                     if any(p.is_file() and not p.name.startswith(".") for p in d.iterdir()):
                         yield d
             except PermissionError as e:
-                # Why not raise: a partition we cannot read right now (a deploy made the tree
+                # No raise: a partition we cannot read right now (a deploy made the tree
                 # unreachable for ~1 s on 2026-11-13, three runs died) is retried next hour;
                 # the other partitions must not wait for it
                 log.warning("skipping %s: %s", dt, e)
@@ -144,7 +144,7 @@ def upload_partition(client, bucket: str, root: Path, d: Path, dry: bool = False
             continue
         key = str(p.relative_to(root))
         if remote is None:
-            # Why list the bucket once per partition: a second machine holding the same days
+            # The bucket is listed once per partition: a second machine holding the same days
             # (the laptop's copy of what the VPS uploaded) must not send them again; one LIST
             # per partition tells us what is already there, and a size match is recorded as done
             remote = remote_listing(client, bucket, str(d.relative_to(root)) + "/")
@@ -203,7 +203,7 @@ def run_upload(root: Path, env_path: str, layers=DEFAULT_LAYERS, prune_days: int
 
 def prune(root: Path, keep_days: int, layers=("feeds",)) -> int:
     """Delete local partitions older than `keep_days` whose every file is in the manifest.
-    Why only verified ones: the manifest is written after the bucket confirmed each file."""
+    Only verified ones: the manifest is written after the bucket confirmed each file."""
     cutoff = datetime.now(timezone.utc) - timedelta(days=keep_days)
     n = 0
     for d in list(hour_dirs(root, layers)):
@@ -254,7 +254,7 @@ def list_objects(client, bucket: str, prefixes: list[str]) -> list[tuple[str, in
 
 def remove_part_files(root: Path, prefixes: list[str]) -> int:
     """Delete leftovers of interrupted downloads under root/<prefix>: `x.part` (ours) and `x.part.XXXXXXXX` (boto3's).
-    Why: a killed run (2026-11-27 morning) leaves them behind; they are never a valid data file and the size
+    A killed run (2026-11-27 morning) leaves them behind; they are never a valid data file and the size
     check below never looks at them, so they would only sit there and grow the disk."""
     n = 0
     for prefix in _dedupe_prefixes(prefixes):
@@ -271,12 +271,12 @@ def remove_part_files(root: Path, prefixes: list[str]) -> int:
 def download_object(client, bucket: str, key: str, size: int, etag: str, dst: Path, attempts: int = 3) -> bool:
     """One object → dst, atomically: streamed into dst.part, checked, then renamed. Returns True if the MD5 was checked.
 
-    Why get_object and not download_file: boto3's transfer manager first HEADs the object (we already know the size
+    get_object and not download_file: boto3's transfer manager first HEADs the object (we already know the size
     from the listing) and spawns its own threads; one GET per object is the whole cost, and this is the loop the
-    worker pool runs. Why the MD5: a single-part upload's ETag is the MD5 of the content (checked on the bucket,
+    worker pool runs. The MD5: a single-part upload's ETag is the MD5 of the content (checked on the bucket,
     2026-11-27: every small file matched), so a bit flip or a truncated body is caught before the rename; a multipart
     ETag (has a '-') cannot be recomputed without the part size, so those objects are checked by size only.
-    Why the retries: botocore retries a failed request, not a body that breaks off mid-stream."""
+    The retries: botocore retries a failed request, not a body that breaks off mid-stream."""
     tmp = dst.with_name(dst.name + ".part")
     for i in range(attempts):
         try:
@@ -306,14 +306,14 @@ def download_object(client, bucket: str, key: str, size: int, etag: str, dst: Pa
 def run_fetch(root: Path, env_path: str, prefixes: list[str], dry: bool = False, workers: int = FETCH_WORKERS) -> dict:
     """Download every object under the prefixes that is missing locally or has another size, `workers` at a time.
 
-    Why a worker pool: a fetch is one HTTPS round trip per object, ~200 ms from the laptop and ~150 ms even from the
+    A worker pool: a fetch is one HTTPS round trip per object, ~200 ms from the laptop and ~150 ms even from the
     bucket's own datacenter, while the parsed layers are ~2 500 objects of 6-9 KB per table per day; serial, the
     morning run of 2026-11-27 moved 4.8 objects/s whatever their size, so the time is set by the object count and
     many requests in flight cut it by about the number of workers (research/refresh_fetch.md has the measurements).
-    Why skip by size and not by hash: the partitions in the bucket are written once (an hour is uploaded after it
+    Skip by size and not by hash: the partitions in the bucket are written once (an hour is uploaded after it
     closed, D-042) and reports/ files are pushed by size as well (run_push), so an equal size means the same object;
     hashing 30 GB of local files every run would cost more than the fetch. A wrong size is a truncated file and is
-    fetched again. Why one listing per prefix up front: the skip decision is a local stat, so listing everything
+    fetched again. One listing per prefix up front: the skip decision is a local stat, so listing everything
     first costs ~1 s per 1 000 objects and lets the pool start at full width.
     """
     client, bucket = s3_client(env_path, pool=max(8, workers))
@@ -377,7 +377,7 @@ def run_fetch(root: Path, env_path: str, prefixes: list[str], dry: bool = False,
 def run_push(root: Path, env_path: str, prefixes: list[str], exclude: tuple[str, ...] = (), dry: bool = False) -> dict:
     """Upload every file under root/<prefix> that the bucket lacks or holds at another size.
 
-    Why size and not a manifest: these trees (reports/) are rewritten in place by each refresh, so
+    Size and not a manifest: these trees (reports/) are rewritten in place by each refresh, so
     a per-hour manifest would go stale; one listing per prefix and a size compare is enough, and a
     rewritten file whose size did not change is the one case missed (the next run's file differs).
     `exclude`: path fragments to skip (e.g. "/.rsync-partial/").

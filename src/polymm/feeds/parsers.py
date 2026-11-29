@@ -45,7 +45,7 @@ SCHEMAS: dict[str, pa.Schema] = {
     "okx_liq": _s([("ts_venue", _NS), ("inst", S), ("side", S), ("pos_side", S), ("price", F), ("size", F), ("loss", F)]),
     "okx_funding": _s([("ts_venue", _NS), ("inst", S), ("funding_rate", F), ("next_funding_rate", F), ("funding_time", _NS), ("next_funding_time", _NS)]),
     "bybit_book": _s([("ts_venue", _NS), ("ts_match", _NS), ("kind", S), ("update_id", I), ("seq", I), ("side", S), ("price", F), ("size", F)]),
-    # Why a wide row and not level rows: orderbook.1 is snapshot-only on linear (one bid, one ask per frame), so one
+    # A wide row and not level rows: orderbook.1 is snapshot-only on linear (one bid, one ask per frame), so one
     # row per frame is the top of book as the venue saw it at `ts_match` (cts); read like binance_perp_bbo / okx_bbo
     "bybit_bbo": _s([("ts_venue", _NS), ("ts_match", _NS), ("bid", F), ("ask", F), ("bid_sz", F), ("ask_sz", F), ("update_id", I), ("seq", I)]),
     "bybit_trades": _s([("ts_venue", _NS), ("trade_id", S), ("side", S), ("price", F), ("size", F), ("tick_dir", S), ("is_block", B)]),
@@ -214,7 +214,7 @@ def parse_bybit(ts: int, c: int, d: dict, out: Rows) -> None:
         return
     tv, kind, x = _ms(d.get("ts")), d.get("type"), d.get("data")
     if topic.startswith("orderbook.1."):
-        # Why not through bybit_book: level 1 carries no deltas (docs: "level 1 data has snapshot message only"), a
+        # Not through bybit_book: level 1 carries no deltas (docs: "level 1 data has snapshot message only"), a
         # frame with an empty side would be a venue anomaly, kept as null so the staleness and gap checks still see it
         b = (x.get("b") or [[None, None]])[0]
         a = (x.get("a") or [[None, None]])[0]
@@ -310,7 +310,7 @@ def parse_rtds(ts: int, c: int, d: dict, out: Rows) -> None:
     topic, p = d.get("topic"), d.get("payload", {})
     tv = _ms(d.get("timestamp"))
     if topic in ("crypto_prices_chainlink", "crypto_prices") and isinstance(p, dict) and "data" in p:
-        # Why: the subscription's opening snapshot (~1 min of 1 s prices) arrives under the topic
+        # The subscription's opening snapshot (~1 min of 1 s prices) arrives under the topic
         # name "crypto_prices" even for the Chainlink subscription (seen 2026-11-13); its values
         # have Chainlink's 18-decimal precision, Binance's would have 2
         out["poly_reference_price"] += [(ts, c, "rtds_chainlink", tv, _ms(x.get("timestamp")), _f(x.get("value")), None, True) for x in p["data"]]

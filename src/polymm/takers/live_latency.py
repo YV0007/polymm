@@ -1,6 +1,6 @@
 """API-only latency probe (partial, 2026-11-19): how long after a BTC 15m trade does the Data API show it with the wallet?
 Polls /v2/trades for the live window every 1.5 s for DURATION_S seconds; first-seen time vs the trade's own timestamp (s precision).
-Why API-only: the WebSocket leg was cut by the time budget; this gives the upper bound of the wallet's visibility delay."""
+API-only: the WebSocket leg was cut by the time budget; this gives the upper bound of the wallet's visibility delay."""
 from __future__ import annotations
 import json, sys, time
 from pathlib import Path
@@ -37,7 +37,7 @@ def main(out: Path) -> None:
             time.sleep(1.5)
     df = pl.DataFrame(list(seen.values())) if seen else pl.DataFrame()
     if df.height and df.filter(pl.col("first_seen") > t0 + 2).height:
-        # Why drop the first poll: rows already present at the first request have unknown age
+        # The first poll is dropped: rows already present at the first request have unknown age
         df = df.with_columns((pl.col("first_seen") - pl.col("ts_trade")).alias("delay_s")).filter(pl.col("first_seen") > t0 + 2)
         df.write_parquet(out / "api_latency.parquet")
         q = {"n": df.height, "seconds": round(time.time() - t0), "wallet_present_share": float(df["wallet_present"].mean()),

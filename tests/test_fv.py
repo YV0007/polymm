@@ -208,7 +208,7 @@ def test_venue_bins_last_update_per_bin_and_ceil_rule(tmp_path):
 
 
 def test_btc_source_is_part_of_the_contract():
-    # Why: a run on another BTC series must not compare itself with an earlier one (E18, D-066); the source is the
+    # A run on another BTC series must not compare itself with an earlier one (E18, D-066); the source is the
     # equal-weight composite since D-071, with the perp and the spot as controls
     h0 = C.config_hash()
     src0 = C.BTC_SOURCE

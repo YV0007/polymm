@@ -4,7 +4,7 @@
 > `DATA_DIR`; the API key stays in that workspace's `.env` and is never copied into the repo. Run from this folder:
 >
 > ```
-> D="$HOME/Library/Application Support/Claude/scratch-workspaces/c47200c9-b2b0-4433-aa99-e18c59ec187b/d42531ee-373f-45ef-8abe-71c898181dc4/scratch-2026-11-08-a028af"
+> D="<local workspace holding .env and data/, outside the repo>"
 > set -a; . "$D/.env"; set +a; export DATA_DIR="$D/data" REPORTS_DIR="$PWD/out"
 > python3 fetch_fills.py                                   # incremental after the first pass
 > TAPE_SINCE=2026-11-08T21:00:00Z TAPE_PRE_S=300 TAPE_POST_S=900 TAPE_MAX_MARKETS=600 python3 fetch_tape.py

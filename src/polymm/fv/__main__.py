@@ -51,11 +51,11 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("config")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    # Why before anything else: config_hash() is read by the cache keys and run.json
+    # Before anything else: config_hash() is read by the cache keys and run.json
     C.set_btc_source(a.btc_source, a.composite_weights, tuple(a.composite_venues.split(",")) if a.composite_venues else None)
     C.set_jump_ref(a.jump_ref)
     if a.edge_end is not None:
-        # Why a module attribute and not a copy: data.py reads C.EDGE_S at build time, and frozen() reads globals(), so the
+        # A module attribute and not a copy: data.py reads C.EDGE_S at build time, and frozen() reads globals(), so the
         # one assignment moves the fit edge, the `last` block and the hash together; --edge-end 60 reproduces the default hash.
         C.EDGE_S = (C.EDGE_S[0], a.edge_end)
     if a.cmd == "config":

@@ -93,7 +93,7 @@ def composite_100ms(root: Path, days: list[str]) -> tuple[int, dict[str, np.ndar
         i = ((b - t0) // STEP_NS).astype(np.int64)
         for v in VENUES:
             out[v][i] = S[v]
-    # Why the mean of the three leaders and require all three: S1 found them simultaneous, so their mean
+    # The mean of the three leaders, all three required: S1 found them simultaneous, so their mean
     # is the best single "now" price; requiring all three keeps one venue's outage from shifting the level
     L = np.vstack([out[v] for v in LEADERS])
     out["comp"] = np.where(np.isfinite(L).all(0), L.mean(0), np.nan)
@@ -173,7 +173,7 @@ def lag_kernel(secs: np.ndarray, y_lvl: np.ndarray, t0_ns: int, comp: np.ndarray
     edges = np.arange(-back, 5, KERNEL_STEP)  # bins relative to s: −30, −28, …, +4
     X = np.column_stack([at_seconds(t0_ns, comp, secs, b + KERNEL_STEP) - at_seconds(t0_ns, comp, secs, b) for b in edges[:-1]])
     y = np.r_[np.nan, np.diff(y_lvl)]
-    ok = np.isfinite(X).all(1) & np.isfinite(y) & (np.abs(y) < 50)  # Why the 50 bp cap: a feed glitch would dominate OLS
+    ok = np.isfinite(X).all(1) & np.isfinite(y) & (np.abs(y) < 50)  # the 50 bp cap: a feed glitch would dominate OLS
     Xo, yo = X[ok], y[ok]
     b, *_ = np.linalg.lstsq(np.column_stack([np.ones(len(yo)), Xo]), yo, rcond=None)
     pred = np.column_stack([np.ones(len(yo)), Xo]) @ b
@@ -202,7 +202,7 @@ def nnls(X: np.ndarray, y: np.ndarray) -> np.ndarray:
 def composition(secs: np.ndarray, y_lvl: np.ndarray, t0_ns: int, V: dict, ker: dict) -> dict:
     """Venue mix of an oracle: each venue's 200 ms changes filtered by the oracle's own lag kernel
     (non-negative part, normalised), then NNLS of the oracle's 1 s change on those six series.
-    Why filter by the kernel: the venues move together, so only their timing-aligned changes separate."""
+    Filtered by the kernel: the venues move together, so only their timing-aligned changes separate."""
     w = np.clip(ker["coef"], 0, None)
     w = w / w.sum()
     edges = ker["edges"]
@@ -258,7 +258,7 @@ def twap_convention(O: dict) -> tuple[pl.DataFrame, np.ndarray]:
     cl, tw = O["chainlink"]["value"], O["twap60"]["value"]
     has = np.isfinite(tw)
     errs = {d: np.abs(1e4 * np.log(tw / window_means(cl, d))) for d in range(7)}
-    # Why the smallest error and not the first match: in a quiet second two neighbouring windows can both
+    # The smallest error and not the first match: in a quiet second two neighbouring windows can both
     # land within 0.005 bp, and taking the first would bias the split toward small d
     E = np.vstack([np.where(np.isfinite(errs[d]), errs[d], np.inf) for d in range(7)])
     best = E.argmin(0)
@@ -319,8 +319,8 @@ def tau_eff(m: np.ndarray, d: int = D_MAIN, L: int = TW_LEN) -> np.ndarray:
 
 def trailing_sigma2(secs: np.ndarray, x: np.ndarray, window_s: int = 3600, step_s: int = 60) -> np.ndarray:
     """Per-second variance (bp²/s) from 1-minute changes over the trailing hour, known at each second.
-    Why 1-minute changes: Chainlink is smoothed at 1 s, so 1 s changes understate the variance that
-    accumulates over a minute (signature effect); why trailing: the forecast may only use the past."""
+    1-minute changes: Chainlink is smoothed at 1 s, so 1 s changes understate the variance that
+    accumulates over a minute (signature effect); trailing because the forecast may only use the past."""
     r = np.full(len(x), np.nan)
     r[step_s:] = x[step_s:] - x[:-step_s]
     r2 = np.where(np.isfinite(r), r * r, 0.0)
@@ -410,7 +410,7 @@ def predict_next(secs: np.ndarray, O: dict, comp_cl_log: np.ndarray) -> pl.DataF
     y = np.r_[lcl[1:] - lcl[:-1], np.nan]
     d1 = lambda x: np.r_[np.nan, x[1:] - x[:-1]]  # noqa: E731
     feats = {"pyth_change": d1(lpy), "pyth_gap": lpy - lcl, "comp_change": d1(comp_cl_log), "comp_gap": comp_cl_log - lcl, "cl_change": d1(lcl)}
-    # Why the gaps: a smoothed oracle closes its distance to a faster source; the level gap carries more
+    # The gaps: a smoothed oracle closes its distance to a faster source; the level gap carries more
     # than the last change. Gaps are measured after removing their slow level (60 s rolling median would
     # be better; a trailing 300 s mean is enough to take out the USD/USDT and Pyth/Chainlink basis).
     for k in ("pyth_gap", "comp_gap"):
@@ -533,7 +533,7 @@ def plot_tau(ft: pl.DataFrame, out: Path) -> None:
     ax[1].errorbar(g["m_s"], g["vr_tau_eff"], yerr=2 * g["vr_tau_eff_se"], fmt="o-", color="#1f77b4", capsize=2, label="variance ratio vs τ_eff (1 = law holds)")
     ax[1].plot(ft["m_s"], ft["vr_naive"], "s:", color="#7f7f7f", ms=4, label="variance ratio vs naive m")
     ax[1].axhline(1, color="k", lw=0.8)
-    # Why clip at 4: at m = 4–5 s the law's variance is ~0 and the 0.1 bp convention floor makes the ratio
+    # Clipped at 4: at m = 4–5 s the law's variance is ~0 and the 0.1 bp convention floor makes the ratio
     # 6–30; those two points are shown at the top edge instead of squashing every other one onto the axis
     ax[1].set_ylim(0, 4)
     for xm, v in zip(g["m_s"], g["vr_tau_eff"]):
@@ -561,7 +561,7 @@ def run(root: Path, days: list[str], out: Path) -> Path:
     ps = print_stats(secs, O)
     md += ["## Oracle prints", _md(ps)]
     kers, comp_rows, ker_rows = {}, [], []
-    # Why not twap60: its 1 s change is (new second − dropped second) / 60, not a reaction to the market
+    # Not twap60: its 1 s change is (new second − dropped second) / 60, not a reaction to the market
     for s in ("chainlink", "pyth", "rtds_chainlink"):
         y = 1e4 * np.log(O[s]["value"])
         k = lag_kernel(secs, y, t0_ns, V["comp"])
@@ -608,7 +608,7 @@ def run(root: Path, days: list[str], out: Path) -> Path:
     md += [f"Outcome rule check: Up iff finalPrice ≥ priceToBeat holds by construction on Gamma; {outc.height} windows with both values."]
     plot_twap(E, D, conv, out)
     # 3. settlement forecast
-    # Why the composite's "now" is shifted by the lag: at t the composite already shows what Chainlink
+    # The composite's "now" is shifted by the lag: at t the composite already shows what Chainlink
     # will print ℓ later, so comp(t) is the forecast of CL(t + ℓ), a better 'now' for a random walk
     comp_now = np.exp((at_seconds(t0_ns, V["comp"], secs, 0) - bs) / 1e4)
     F = forecast_errors(secs, O, W, comp_now)

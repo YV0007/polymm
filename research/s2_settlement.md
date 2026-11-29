@@ -175,7 +175,7 @@ The gap terms carry most of it. Chainlink is a lagged, smoothed copy, so it clos
 - RTDS has a 1.8 h recording gap on 11-14 (our recorder); it carries the same values, so nothing here depends on it.
 - The at-the-money cents assume the token is near 50 ¢. Away from the money the sensitivity is lower, and S4 measures it per window.
 
-## 9 · Skill note (CLAUDE.md §7, skill 5: settlement and instrument design)
+## 9 · Practitioner note (skill 5: settlement and instrument design)
 
 Before modelling a contract, a desk pins three things: **which number pays, how it is computed, and from what**. Here they are a stream we record, an equal-weight 60 s mean ending ~2.6 s early, and Chainlink, itself a 0.57 s lagged, smoothed USD composite of five venues.
 

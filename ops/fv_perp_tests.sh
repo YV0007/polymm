@@ -10,7 +10,7 @@ LOG=reports/fv/logs; mkdir -p $LOG
 T0=$(date +%s); log() { echo "$(date -u +%FT%TZ) [$(( $(date +%s) - T0 )) s] $*" | tee -a $LOG/perp_tests.log; }
 days=$($PY -c "from polymm.fv.__main__ import parse_days; print(' '.join(parse_days('$DAYS')))")
 log "start: $DAYS, hash $($PY -c "from polymm.fv import config as C; print(C.config_hash())")"
-# Why no shared build: the DayStore cache keys the per-day sufficient statistics by the feature list, so each judge
+# No shared build: the DayStore cache keys the per-day sufficient statistics by the feature list, so each judge
 # builds its own day tables (≈ 3 s a day on the laptop, D-066 smoke test); two judges at a time fit the 8 GB.
 run() { name=$1; feats=$2; $PY -m polymm.fv judge --days $DAYS --feats $feats --name $name > $LOG/$name.log 2>&1 && log "$name done" || log "$name FAILED"; }
 run perp_base      $CORE &

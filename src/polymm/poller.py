@@ -1,6 +1,6 @@
 """RestPoller: the auditor. Every N seconds, compare REST /books with our local books.
 
-Why it exists: the WS has no sequence numbers. A dropped delta is invisible
+The WS has no sequence numbers. A dropped delta is invisible
 from inside the stream. The REST book is an independent witness.
 
 Sync test (robust to the race between the REST read and in-flight deltas):
@@ -97,7 +97,7 @@ class RestPoller:
         return local.bids == {p: s for p, s in bids if s > 0} and local.asks == {p: s for p, s in asks if s > 0}
 
     async def _confirm(self, suspects: list[dict]) -> None:
-        """Why a second look: a mismatch is usually a race, not a gap. Measured on
+        """A second look: a mismatch is usually a race, not a gap. Measured on
         2026-11-06: of 3,561 checks, 656 mismatched only because the REST state was
         still in our queue (REST behind by ~30 ms) or not yet on the wire (REST
         ahead by ~95 ms); only ~20 never appeared in the stream. Resetting on a
@@ -124,7 +124,7 @@ class RestPoller:
                 self.parser._book(aid)  # creates it
             local = self.books[aid]
             ts_exch = int(b.get("timestamp") or 0)
-            # Why emit before reset: the parser decides whether an outcome-1 snapshot
+            # Emit before reset: the parser decides whether an outcome-1 snapshot
             # is redundant by comparing it with the book as it stands BEFORE it lands.
             self._emit(b, ts_recv)
             self.last_anchor[aid] = time.time()
@@ -133,7 +133,7 @@ class RestPoller:
                 self.stale_rest += 1
                 log.info("rest older than local for %s… (rest=%d local=%d), not resetting", aid[:10], ts_exch, local.last_ts_exch_ms)
             else:
-                # Why count here and not above: a REST answer older than our newest delta is not
+                # Counted here and not above: a REST answer older than our newest delta is not
                 # a gap (on 2026-11-08, 24 of 28 "gaps" were REST lagging by ~4 ms); it is counted
                 # in stale_rest. `gaps` now means: our book was wrong and was reset.
                 self.gaps += 1

@@ -31,7 +31,7 @@ def three_panels(g, xs, xlabel, title, fname, invert=False, xticks=None):
 g = agg("tau"); three_panels(g, lambda q: (q["bucket"].cast(int) + 15) / 60, "minutes to expiry", "by time to expiry, 13 days, ±2 SE over days", "research/fv/conversion_by_tau.png", invert=True)
 g = agg("p"); labs = g.filter(pl.col("h") == 0.25)["bucket"].to_list()
 three_panels(g, lambda q: np.arange(q.height), "|p − 0.5| bucket (first 13 min)", "by moneyness, first 13 minutes, 13 days", "research/fv/conversion_by_moneyness.png", xticks=(np.arange(len(labs)), labs))
-# last two minutes: at-the-money vs decided. Why pooled β: in 15 s buckets some days have almost no converted move,
+# last two minutes: at-the-money vs decided. Pooled β: in 15 s buckets some days have almost no converted move,
 # so the per-day slope is unstable; the pooled slope and the median over days are the honest summaries here.
 fig, ax = plt.subplots(1, 2, figsize=(12, 4.6))
 for axis, ls, lab in (("tau_atm", "-", "at the money, |p − 0.5| < 0.2"), ("tau_dec", "--", "decided, |p − 0.5| ≥ 0.2")):

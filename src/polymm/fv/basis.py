@@ -1,6 +1,6 @@
 """C6: the dictionary of speeds. φ_k(h) = 1 − exp(−h/θ_k) sampled at the eight horizons.
 
-Why fixed speeds: the curve β(h) = Σ_k a_k φ_k(h) is then linear in the a_k, so the fit stays a closed-form
+Fixed speeds: the curve β(h) = Σ_k a_k φ_k(h) is then linear in the a_k, so the fit stays a closed-form
 ridge; the shape family still has β(0) = 0 and a plateau Σ_k a_k built in (research/fv_fitting_machine.md §1).
 """
 from __future__ import annotations

@@ -4,7 +4,7 @@
 
 Reads the local tables (data/feeds/tables/{grid_100ms, feeds_staleness, feeds_clean_windows,
 feeds_reconnects}) and writes PNGs + `tables.md` (every number of the research note) to --out.
-Why a report module and not a notebook: the same numbers are recomputed on every new day by
+A report module rather than a notebook: the same numbers are recomputed on every new day by
 one command, and the note quotes them by name.
 """
 from __future__ import annotations
@@ -311,7 +311,7 @@ def _venue_series(g: pl.DataFrame, ws: pl.DataFrame, s: str, bins: np.ndarray, m
     """Log price of one source on a VENUE-time 100 ms clock: bin b holds the last update the venue
     stamped at or before b, whatever time it reached us.
 
-    Why rebuild from the grid's stamps: the grid keeps each update's venue stamp, so taking the rows
+    Rebuilt from the grid's stamps: the grid keeps each update's venue stamp, so taking the rows
     where that stamp changes recovers the updates (minus ones superseded inside the same 100 ms
     receive bin, whose stamps are within ~100 ms too). Refs use ts_price (the oracle second), which
     is the time the value is FOR. Fill stops after `max_fill` bins and at unclean updates, so a
@@ -493,7 +493,7 @@ HORIZONS_S = [0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300]
 def _logp_day(root: Path, ws: pl.DataFrame, day: str, s: str) -> tuple[np.ndarray, np.ndarray]:
     """Grid time and log price of one source, NaN outside its own clean windows.
 
-    Why per-source clean (not the joint mask): these are single-venue statistics; requiring all six
+    Per-source clean (not the joint mask): these are single-venue statistics; requiring all six
     venues clean would throw away a venue's good minutes because another one reconnected."""
     g = read_day(root, day, [PRICE[s]])
     if not g.height:
@@ -508,14 +508,14 @@ def _logp_day(root: Path, ws: pl.DataFrame, day: str, s: str) -> tuple[np.ndarra
 def _rets(t: np.ndarray, lp: np.ndarray, k: int, overlap: bool) -> np.ndarray:
     """Log returns over k grid steps, only where both ends are clean and exactly k steps apart.
 
-    Why the time check: a grid day can miss an hour (not built yet), and a difference across that
+    The time check: a grid day can miss an hour (not built yet), and a difference across that
     hole would be one enormous fake return, exactly the kind of point that fakes a fat tail."""
     if len(t) <= k:
         return np.array([])
     r = lp[k:] - lp[:-k]
     ok = (t[k:] - t[:-k] == k * STEP_NS) & np.isfinite(r)
     if not overlap:
-        # Why non-overlapping for kurtosis: overlapping returns share increments, which biases
+        # Non-overlapping for kurtosis: overlapping returns share increments, which biases
         # higher moments; for variance (signature plot) overlap is fine and halves the noise.
         ok &= (np.arange(len(r)) % k) == 0
     return r[ok]
@@ -536,7 +536,7 @@ def returns_stats(root: Path, ws: pl.DataFrame, days: list[str]) -> tuple[pl.Dat
         for h in HORIZONS_S:
             k = int(round(h / (STEP_NS / NS)))
             if s == "chainlink" and h < 1:
-                continue  # Why: Chainlink updates once a second; sub-second returns are ~all zero
+                continue  # Chainlink updates once a second; sub-second returns are ~all zero
             r_no = np.concatenate([_rets(t, lp, k, False) for t, lp in tl])
             r_ov = np.concatenate([_rets(t, lp, k, True) for t, lp in tl])
             if len(r_no) < 200:
@@ -583,7 +583,7 @@ def plot_returns(st: pl.DataFrame, extra: dict, out: Path) -> None:
         cnt, _ = np.histogram(z, bins=bins)
         dens = cnt / (len(z) * (bins[1] - bins[0]))
         k = st.filter((pl.col("source") == "bn_perp") & (pl.col("h_s") == h))["exkurt"].item()
-        keep = cnt >= 3  # Why: a bin with 1–2 returns draws a flat "floor" that is sample size, not shape
+        keep = cnt >= 3  # A bin with 1–2 returns draws a flat "floor" that is sample size, not shape
         a.semilogy(mid[keep], dens[keep], ".-", color=c, ms=3, lw=1, label=f"{h:g} s returns (excess kurtosis {k:.0f})")
     a.semilogy(mid, np.exp(-mid ** 2 / 2) / np.sqrt(2 * np.pi), "k--", lw=1, label="Gaussian")
     a.set_ylim(1e-7, 1)
@@ -622,7 +622,7 @@ def plot_returns(st: pl.DataFrame, extra: dict, out: Path) -> None:
             d.plot(x["hour"], x["sigma_1s_bp"], lw=0.8, alpha=0.6, label=day)
         m = hv.group_by("hour").agg(pl.col("sigma_1s_bp").mean()).sort("hour")
         d.plot(m["hour"], m["sigma_1s_bp"], "k-", lw=2.2, label="mean")
-    # Why 14:30 / 21:00: US equities open 09:30 and close 16:00 New York time, which is UTC-5 in
+    # 14:30 / 21:00: US equities open 09:30 and close 16:00 New York time, which is UTC-5 in
     # winter (UTC-4 in summer, so the lines move an hour earlier from March to November).
     for hh, lab in ((14.5, "US open"), (21, "US close")):
         d.axvline(hh, color="grey", lw=0.7, ls="--")

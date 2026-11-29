@@ -10,7 +10,7 @@ is up τ s after the fill against the mid; the maker's adverse selection on that
 (the taker's gain plus the half-spread the taker paid; t_h = −h is negative), so Σ size · a_τ over a wallet's fills is the
 money that wallet took out of the makers' term ② (D-045's quantity, by counterparty).
 
-Why fill-weighted means for the timing curves and size-weighted for the money: WHEN a wallet trades is
+Fill-weighted means for the timing curves and size-weighted for the money: WHEN a wallet trades is
 a property of each decision, HOW MUCH it extracts is a property of each share.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ import polars as pl
 
 from .build import POST_MS, PRE_MS
 
-MIN_FILLS = 100          # Why: below this the 1 s interval is too wide to classify; the wallet still counts in the totals
+MIN_FILLS = 100          # Below this the 1 s interval is too wide to classify; the wallet still counts in the totals
 B = 1000                 # bootstrap resamples
 SEED = 7
 K = 5                    # k-means clusters
@@ -31,7 +31,7 @@ TOXIC_BPS = 3.0          # a mean pre-move of 3 bps in the taker's direction ≈
 FILTER_X = (1, 2, 3, 5, 8, 12)         # bps thresholds of the cancel rule
 FILTER_D = (250, 500, 1000, 2000, 5000)  # look-back windows of the cancel rule, ms
 TOXIC = ["sniper", "follower", "anticipator", "informed_other"]
-LAT_MS = 150             # Why: a rule needs the Binance print to reach us and the cancel to reach Polymarket; S1's dead time
+LAT_MS = 150             # A rule needs the Binance print to reach us and the cancel to reach Polymarket; S1's dead time
 
 
 def _wmean(c: str, w: str = "size") -> pl.Expr:
@@ -51,7 +51,7 @@ def _boot(num: np.ndarray, den: np.ndarray, rng: np.random.Generator) -> tuple[f
 
 
 def _entropy_hours(h: pl.Expr) -> pl.Expr:
-    # Why: a wallet active round the clock (bot) spreads its fills over 24 hours; a person clusters in a few
+    # A wallet active round the clock (bot) spreads its fills over 24 hours; a person clusters in a few
     return h.value_counts().struct.field("count").cast(pl.Float64).map_batches(
         lambda s: pl.Series([float(-(p := s.to_numpy() / s.sum()) @ np.log(p) / np.log(24))]), returns_scalar=True)
 
@@ -96,9 +96,9 @@ def profile(f: pl.DataFrame) -> pl.DataFrame:
     tot = g["shares"].sum()
     g = g.with_columns((100 * pl.col("shares") / tot).alias("vol_share_pct"))
     # reaction time per wallet: on the fills that followed a BTC move (r_pre_2000 >= TOXIC_BPS), the median over
-    # fills of the smallest window Δ that already holds 80 % of the 2 s move. Why conditional on a move: averaged
+    # fills of the smallest window Δ that already holds 80 % of the 2 s move. Conditional on a move: averaged
     # over all fills the pre-move curve is diluted by fills that followed no move, and its half-point says nothing
-    # about speed. Why relative to the other classes: the shape of a BTC move is the same for everyone, so only
+    # about speed. Relative to the other classes: the shape of a BTC move is the same for everyone, so only
     # the DIFFERENCE between classes is a reaction time.
     g = g.join(fill_reaction(f).group_by("wallet").agg(pl.col("fill_react_ms").median().alias("react_ms_80"),
                                                         pl.len().alias("fills_after_move")), on="wallet", how="left")
@@ -124,10 +124,10 @@ def profile(f: pl.DataFrame) -> pl.DataFrame:
 
 
 def classify(w: pl.DataFrame) -> pl.DataFrame:
-    """Rule-based taxonomy. Why the 60 s interval decides "informed": a large taker order moves the mid
+    """Rule-based taxonomy. The 60 s interval decides "informed": a large taker order moves the mid
     itself, so a positive 1 s markout can be the taker's own impact; by 60 s impact has reverted and
     what is left is information. The 1 s markout and the Binance curves then say HOW the wallet is informed.
-    Why rules before clusters: each class is a sentence a desk understands and can act on."""
+    Rules before clusters: each class is a sentence a desk understands and can act on."""
     informed = pl.col("tM60_lo") > 0
     bleeding = pl.col("tM60_hi") < 0
     impact = (pl.col("tM1_lo") > 0) & (pl.col("tM60_hi") < 0)      # wins at 1 s, loses at 60 s: own impact, then reversal
@@ -147,7 +147,7 @@ def classify(w: pl.DataFrame) -> pl.DataFrame:
 
 def kmeans(w: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Plain k-means in numpy on standardised ex-ante behaviour + markouts, 20 restarts, best inertia.
-    Why no sklearn: not a dependency of the repo; k-means is ten lines and the point is a second, rule-free look."""
+    No sklearn: not a dependency of the repo; k-means is ten lines and the point is a second, rule-free look."""
     feats = ["tM1", "tM60", "r_pre_300", "r_pre_1000", "r_pre_5000", "r_pre_60000", "r_post_1000", "r_post_5000", "after_move_share", "react_ms_80",
              "modal_clip_share", "sweep_share", "last2min_share", "one_sided", "hours_entropy", "size_p50", "interarrival_s_p50", "fills"]
     x = w.filter(pl.col("fills") >= MIN_FILLS)

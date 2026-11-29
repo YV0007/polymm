@@ -33,7 +33,7 @@ horizon h seconds ahead:  σ_h = σ_step · sqrt(h / step_s)  (independent incre
 15-minute horizon from an annual σ:  σ_15m = σ_ann · sqrt(900 / 31 536 000). All of this is
 "provisional": three days of history and one afternoon of joint data.
 
-Why the estimators are small pure-numpy functions: every number in the report must be
+The estimators are small pure-numpy functions: every number in the report must be
 reproducible from a formula the reader can check, and the tests feed synthetic GBM paths
 through exactly the functions the report uses.
 """
@@ -66,7 +66,7 @@ MOVE_THRESHOLDS_BP = (5.0, 10.0, 20.0)
 X_JUMP_THRESHOLDS = (0.2, 0.5, 1.0)
 P_JUMP_THRESHOLDS = (0.02, 0.05, 0.10)
 HORIZONS_S = (1, 10, 60)
-# Why clip at 2 % / 98 %: logit(0.005) = −5.3 and the 1 ¢ tick is 1.0 in x there, so Δx near
+# Clipped at 2 % / 98 %: logit(0.005) = −5.3 and the 1 ¢ tick is 1.0 in x there, so Δx near
 # the boundary measures the tick, not the diffusion; the p-space checks use the full range.
 X_P_MIN, X_P_MAX = 0.02, 0.98
 
@@ -85,7 +85,7 @@ def log_returns(prices: np.ndarray) -> np.ndarray:
 def realized_sigma(r: np.ndarray) -> float:
     """σ_step = sqrt( (1/n) Σ r_t² ): the realized volatility over the sample, per step.
 
-    Why not demeaned: over seconds or minutes the mean return is ~0 and estimating it adds
+    Not demeaned: over seconds or minutes the mean return is ~0 and estimating it adds
     noise (Merton); squared returns are the standard high-frequency estimator."""
     r = np.asarray(r, dtype=float)
     r = r[np.isfinite(r)]
@@ -107,7 +107,7 @@ def ewma_variance(r: np.ndarray, lam: float, init: float | None = None) -> np.nd
     """σ²_t = λ σ²_{t−1} + (1 − λ) r_t²   (RiskMetrics).  out[t] = σ²_t, i.e. the variance
     known after return t, which is the forecast for step t+1.
 
-    Why init = mean of the first ~1/(1−λ) squared returns: starting at r_0² alone makes the
+    init = mean of the first ~1/(1−λ) squared returns: starting at r_0² alone makes the
     first hundred values a random walk from one observation; the mean over one effective
     memory length is the unbiased choice and the report drops that burn-in anyway."""
     r = np.asarray(r, dtype=float)
@@ -127,7 +127,7 @@ def ewma_variance(r: np.ndarray, lam: float, init: float | None = None) -> np.nd
 
 def parkinson_variance(high: np.ndarray, low: np.ndarray) -> np.ndarray:
     """Per-bar variance from the range:  σ² = (ln(H/L))² / (4 ln 2)   (Parkinson 1980).
-    Why: a bar's range uses every trade inside it, so it is ~5× as efficient as close-to-close
+    A bar's range uses every trade inside it, so it is ~5× as efficient as close-to-close
     for a diffusion; biased low when the bar has few trades (range under-sampled)."""
     return (np.log(np.asarray(high, float) / np.asarray(low, float)) ** 2) / (4.0 * math.log(2.0))
 
@@ -212,7 +212,7 @@ _erf = np.vectorize(math.erf, otypes=[float])
 
 def norm_ppf(p: np.ndarray | float) -> np.ndarray | float:
     """Φ⁻¹(p): Acklam's rational approximation (|err| < 1.2e−9) plus one Newton step.
-    Why not scipy: it is not a dependency, and one inverse normal is all the model needs."""
+    Not scipy: it is not a dependency, and one inverse normal is all the model needs."""
     p = np.asarray(p, float)
     a = (-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02,
          1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00)
@@ -320,9 +320,9 @@ def load_trades_1s(spot_root: Path, symbol: str = "BTCUSDT") -> pl.DataFrame:
     """Last trade price per exchange second: (sec, px, n, src).  src = 'hist' for days in
     the Binance daily history, 'live' for days only our own WebSocket recorded.
 
-    Why the exchange clock here and not ours: the history has no receive time, and the
+    The exchange clock here and not ours: the history has no receive time, and the
     live trades carry the same exchange `ts_exch` (ms vs µs), so one clock stitches the two.
-    Why history wins where both exist: it is complete (checksummed daily zip); the live
+    History wins where both exist: it is complete (checksummed daily zip); the live
     stream can have gaps at reconnects."""
     con = _con()
     hist, live = _spot_files(spot_root, "hist"), _spot_files(spot_root, "trades")
@@ -387,7 +387,7 @@ def load_quotes_1s(spot_root: Path, symbol: str = "BTCUSDT") -> pl.DataFrame:
 def dense_grid(df: pl.DataFrame, key: str, cols: list[str], step: int = 1) -> pl.DataFrame:
     """Fill every `step` between min and max of `key`, forward-filling `cols`; adds `has_obs`
     and `gap_s` (seconds since the last observation, 0 on an observed row).
-    Why: returns are taken on a regular grid; a second without a trade keeps the last price
+    Returns are taken on a regular grid; a second without a trade keeps the last price
     (as-of), and `gap_s` lets a caller drop returns that span a feed outage."""
     if not df.height:
         return df.with_columns(pl.lit(True).alias("has_obs"), pl.lit(0).cast(pl.Int64).alias("gap_s"))
@@ -452,7 +452,7 @@ def _forecast_table(bars: pl.DataFrame, lambdas=LAMBDAS, rv_windows=RV_WINDOWS_M
     m, r = _bars_returns(bars)
     out = {"minute": m, "r_1m": r}
     r0 = np.where(np.isfinite(r), r, 0.0)
-    # Why zero-fill inside the recursion: a missing minute (feed gap) contributes no shock
+    # Zero-filled inside the recursion: a missing minute (feed gap) contributes no shock
     # and the variance decays as if the minute were quiet; the alternative, restarting the
     # recursion at every gap, throws away the burn-in each time.
     for lam in lambdas:
@@ -676,7 +676,7 @@ def _deseasonalised_ewma_at(bars: pl.DataFrame, m: np.ndarray, r1m: np.ndarray, 
     returns:  r̃_t = r_t / s_{h(t)},  σ̃²_t = λσ̃²_{t−1} + (1−λ) r̃_t²,  forecast = 15 · σ̃²_t · s²_{h}.
     s_h = sqrt( mean r² in hour h / mean r² overall ) is the hour-of-day profile, computed
     WITHOUT the day being forecast (leave-one-day-out), so the score is out of sample.
-    Why: the plain EWMA lags the intraday pattern by its memory (~30 min at λ=0.97) and
+    The plain EWMA lags the intraday pattern by its memory (~30 min at λ=0.97) and
     under-forecasts the US-open hours; the profile tells it in advance."""
     day = m // 86400
     hour = (m % 86400) // 3600
@@ -717,7 +717,7 @@ def sigma_series_for_day(grid: pl.DataFrame, qgrid: pl.DataFrame | None, fc: pl.
     EWMA σ of the chosen λ (updated once per minute, from the bar that closed) and the
     rolling 15-min σ from the last 900 1 s returns; each per-step, annualised and per 15 min.
 
-    Why both: the EWMA is the forecast (what the fair-value model plugs into Φ), the rolling
+    Both: the EWMA is the forecast (what the fair-value model plugs into Φ), the rolling
     15-min RV is the realized σ of the recent past (what the inventory-risk term wants to
     compare against); when they diverge, vol is changing."""
     d0 = int(datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
@@ -811,7 +811,7 @@ def load_assets_vol(data_dir: Path) -> pl.DataFrame:
 
 def last_mid_per_second(derived_dir: Path) -> pl.DataFrame:
     """(asset_id, sec, mid, best_bid, best_ask): the last VALID top of book of each second,
-    from the replay's `tob`. Why arg_max on ts_recv_ns: `tob` has a row per event; the mid
+    from the replay's `tob`. arg_max on ts_recv_ns: `tob` has a row per event; the mid
     standing at the end of the second is what a 1 s grid should carry (as-of)."""
     files = sorted((derived_dir / "tob").rglob("*.parquet"))
     if not files:
@@ -839,7 +839,7 @@ def strict_grid(strict: pl.DataFrame, assets: pl.DataFrame, last_mid: pl.DataFra
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # polars cannot verify sortedness with `by`; both frames are sorted above
         grid = grid.join_asof(lm, on="sec", by="asset_id", strategy="backward")
-    # Why require mid_sec inside the window: a mid carried over from before the window start
+    # mid_sec must lie inside the window: a mid carried over from before the window start
     # belongs to the book state replay did not trust.
     grid = grid.filter(pl.col("mid").is_not_null() & (pl.col("mid_sec") * NS >= pl.col("t_start")))
     return grid.with_columns(logit(pl.col("mid").clip(0.001, 0.999)).alias("x")).sort("asset_id", "win_id", "sec")
@@ -971,7 +971,7 @@ def implied_vs_realized(grid: pl.DataFrame, quotes_1s: pl.DataFrame, sigma_1s: p
     the quote grid (independent of the Polymarket windows): sqrt(Σ r²) with 1 s returns and
     with 60 s returns (the signature plot says 1 s returns understate variance by ~⅓, 60 s
     does not). Everything per 15 min in bp: σ_15m = σ_√s · √900 · 1e4.
-    Why one fit per market window and not per strict piece: a reconnect splits a window's
+    One fit per market window and not per strict piece: a reconnect splits a window's
     grid into pieces that share S_0 and τ; the fit needs all of them. Windows in which
     Binance barely moved (std of ln S_t/S_0 < 1 bp) have no information about σ: NaN."""
     q = dense_grid(quotes_1s, "sec", ["mid"]).rename({"mid": "s_t", "gap_s": "q_gap"})
@@ -982,7 +982,7 @@ def implied_vs_realized(grid: pl.DataFrame, quotes_1s: pl.DataFrame, sigma_1s: p
     g = g.join(s0, on="start_s", how="inner").filter(pl.col("s0_gap") <= 5)
     if not g.height:
         return pl.DataFrame(), pl.DataFrame()
-    # Why τ_eff, not τ (fixed 2026-11-08, D-023): the window settles on the Chainlink 60 s
+    # τ_eff, not τ (fixed 2026-11-08, D-023): the window settles on the Chainlink 60 s
     # average ending at T, which removes variance from the last minute: τ_eff = τ − 40 for
     # τ > 60 s, τ³/(3·60²) inside it. With plain τ the implied σ came out biased low, most
     # late in the window.

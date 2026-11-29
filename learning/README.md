@@ -1,6 +1,6 @@
 # Learning track
 
-Two goals run through the project (D-059). The **outcome** is a profitable market maker. The **process** is Yehor learning the
+Two goals run through the project (D-059). The **outcome** is a profitable market maker. The **process** is learning the
 mathematics, statistics, machine learning, coding, data handling and market-making science well enough to make these decisions alone.
 
 Every important step of the project produces a **lesson card** in this folder, built on the code and data we just used. One concept per card. Cards follow the step of the plan we are on.
@@ -16,13 +16,13 @@ Every important step of the project produces a **lesson card** in this folder, b
 7. **Drills:** three short exercises: predict a number before running, derive a step, write a few lines of code. Answers folded at the bottom.
 8. **Takeaway:** the reusable rule ("when you see X, do Y") and what the next card in the thread will be.
 
-Production code stays Claude's (D-005). Drills are Yehor's: answers in the chat, code in `learning/drills/`. Claude checks them.
+Drill answers go in `learning/drills/` and are checked against the card's folded answers.
 
 ## Status levels
 
-- **seen:** Yehor says he went through the card properly (reading it is not enough).
+- **seen:** the card was worked through properly (reading it is not enough).
 - **drilled:** the drills were answered correctly.
-- **solo:** Yehor solved a fresh problem on project data alone, start to finish, and Claude only reviewed.
+- **solo:** a fresh problem on project data was solved alone, start to finish.
 
 ## Syllabus and log
 

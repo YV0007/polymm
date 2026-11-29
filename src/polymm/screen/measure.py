@@ -37,8 +37,8 @@ log = logging.getLogger(__name__)
 TAUS = {"1": 60, "5": 300, "30": 1800}
 B, SEED = 500, 7
 CAPITAL = 1000.0
-TURNS = 10.0   # Why: fills are capped at 10 × the quote per day (in shares of the expensive side); beyond that the number measures the market's capacity, not ours
-MIN_FILLS, MIN_BLOCKS = 50, 4   # Why: a score needs ≥ 50 marked trades spread over ≥ 4 hour blocks, else the bootstrap interval is one block wide
+TURNS = 10.0   # Fills are capped at 10 × the quote per day (in shares of the expensive side); beyond that the number measures the market's capacity, not ours
+MIN_FILLS, MIN_BLOCKS = 50, 4   # A score needs ≥ 50 marked trades spread over ≥ 4 hour blocks, else the bootstrap interval is one block wide
 
 
 def _book(path: Path) -> dict:
@@ -69,7 +69,7 @@ def _tape_mid(ts_b: np.ndarray, p_b: np.ndarray, ts_s: np.ndarray, p_s: np.ndarr
               max_age: float = 600.0) -> np.ndarray:
     """Mid from the tape alone: the last buy-initiated print (it hit the ask) and the last sell-initiated print (it
     hit the bid) before q, averaged. NaN when either side is older than max_age or the two cross by more than a tick.
-    Why: in an active market this is finer than the 1-minute history and not stale; in a quiet one it is NaN and
+    In an active market this is finer than the 1-minute history and not stale; in a quiet one it is NaN and
     the history takes over. strict = exclude prints at exactly q (the trade's own second) for the pre-trade mid."""
     side = "left" if strict else "right"
     ib = np.searchsorted(ts_b, q, side=side) - 1
@@ -136,7 +136,7 @@ def measure_market(row: dict, d: Path, oi: float | None, rng: np.random.Generato
           .then(1).otherwise(-1).alias("d"),
         (pl.col("size") * pl.col("price")).alias("usd"),
     ).sort("timestamp")
-    # Why restrict to the span of the 1-minute history: no mid proxy, no markout; the tape before it still counts for rates
+    # Restricted to the span of the 1-minute history: no mid proxy, no markout; the tape before it still counts for rates
     span_h = max((t["timestamp"][-1] - t["timestamp"][0]) / 3600, 0.25)
     out.update({"trades_per_h": t.height / span_h, "usd_per_h": float(t["usd"].sum()) / span_h, "shares_per_h": float(t["size"].sum()) / span_h,
                 "tape_hours": span_h, "trade_size_p50": float(t["size"].median()), "trade_usd_p50": float(t["usd"].median()),
@@ -159,7 +159,7 @@ def measure_market(row: dict, d: Path, oi: float | None, rng: np.random.Generato
     last_hist = p1["t"][-1]
     for name, tau in TAUS.items():
         m_tau = _asof(p1, ts + tau)
-        # Why end_ts: a horizon that crosses resolution would put the 0/1 jump into a_τ; D-045 measures within the window
+        # end_ts: a horizon that crosses resolution would put the 0/1 jump into a_τ; D-045 measures within the window
         valid = ok & ~np.isnan(m_tau) & (ts + tau <= min(last_hist, end_ts))
         if valid.sum() < 20:
             out[f"a{name}_c"] = out[f"M{name}_c"] = out[f"M{name}_lo"] = out[f"M{name}_hi"] = None

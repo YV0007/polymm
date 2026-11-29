@@ -366,7 +366,7 @@ the Kalman says the kernel is right and something else (the own-book terms, the 
 - **Clocks.** Venue clock for the response curve (how the market behaves), receive clock for the harness (what we can
   know when). The 150 ms lead is venue time; the book partly leading our BTC feed is receive time. Both are real.
 - **Pass-through is a parameter.** Under-reaction or an over-stated $\sigma\sqrt{\tau_e}$ is an open
-  question (volatility modelling is Yehor's later work); either way it is fitted, never fixed.
+  question (volatility modelling is later work); either way it is fitted, never fixed.
 - **BTC momentum.** The long-horizon coefficients contain the perp's continuation. For quoting we want the total, so
   it stays in; to isolate the book's own absorption, condition on the perp's realised path later.
 - **Session.** Europe 300 ms, US 500 ms. Second order; a per-session fit later.

@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from . import config as C
 
 COLORS = {"zero": "#8a8a8a", "theo": "#e08a1e", "kalman": "#2b6cb0", "model": "#1f8a4c", "W1": "#b07cc6", "W2": "#c6a37c", "W3": "#c6a37c", "free": "#1f8a4c"}
-# Why a map: each rung of the feature ladder was pre-registered in its own note; the report must point at the right one.
+# A map: each rung of the feature ladder was pre-registered in its own note; the report must point at the right one.
 PREDICTIONS = {"gap": "research/fv_gap_feature.md §1", "gap_split": "research/fv_gap_feature.md §3.4", "bands": "research/fv_gap_synthesis.md §7"}
 LABELS = {"zero": "(a) zero", "theo": "(b) theo", "kalman": "(c) Kalman", "model": "linear core (W2)", "W1": "W1 no weights", "W2": "W2 horizon weights", "W3": "W3 horizon weights + Huber"}
 
@@ -46,7 +46,7 @@ def _mean_curve(curves: pl.DataFrame, weighting: str, feat: str) -> tuple[np.nda
 def plot_curves(R: dict, out: Path) -> None:
     feats = R["feats"]
     hs = np.asarray(C.HORIZONS_S)
-    ncol = min(len(feats), 4)  # Why: seven band columns in one row would be 45 inches wide; wrap at four
+    ncol = min(len(feats), 4)  # Seven band columns in one row would be 45 inches wide; wrap at four
     nrow = (len(feats) + ncol - 1) // ncol
     fig, axes = plt.subplots(nrow, ncol, figsize=(6.5 * ncol, 4.6 * nrow), squeeze=False)
     for ax in axes.ravel()[len(feats):]:

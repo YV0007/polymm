@@ -140,6 +140,6 @@ And the **old touch** (the stale level the book leaves): median 50–73 shares b
 - $\sigma$ is the trailing hour of Chainlink; the book may use a forward-looking vol. The level disagreement is measured, not explained (σ, skew, or the book's own risk premium are the candidates).
 - One bootstrap unit (the 15-minute window) for every band; the κ regressions use overlapping bins, so the bands lean on the block structure.
 
-## 6 · Skill note (CLAUDE.md §7, skills 3 and 5: fair-value construction and lead–lag)
+## 6 · Practitioner note (skills 3 and 5: fair-value construction and lead–lag)
 
 A desk never quotes on a gap to its model until it has split the gap into **lateness** (the venue has not yet made a move the signal shows) and **disagreement** (the venue prices something the model does not). The split is a persistence check (autocorrelation, half-life, between- vs within-window variance) plus the two regressions here: contemporaneous catch-up by horizon and the lead of last-period changes. Lateness decays in seconds and is harvestable defensively (cancel, re-centre); disagreement lives minutes and is a directional bet. The common mistake is to see a 4 ¢ RMS gap and a 0.3 bp price, and to quote at the model.

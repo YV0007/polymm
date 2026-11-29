@@ -112,7 +112,7 @@ def measure(day: str, strikes: dict[int, float]) -> tuple[list[dict], pl.DataFra
 
     # -- slow states known at t: trailing medians of the venue-aligned 1 s series, shifted by 2 s (Chainlink's value for
     #    second S reaches us ~1.1 s after S, p99 ~2.5 s), so the state at receive second S uses b_al(S' ≤ S − 2) only.
-    #    Why venue-aligned and not the receive series: a late Chainlink delivery (11-24: delays of tens of seconds for
+    #    Venue-aligned and not the receive series: a late Chainlink delivery (11-24: delays of tens of seconds for
     #    hours) turns the receive-clock basis into "BTC's move since the last delivery" (sd 9 bp that day); the
     #    price-second alignment is immune to our pipe.
     def known(x: np.ndarray, lag: int = 2) -> np.ndarray:

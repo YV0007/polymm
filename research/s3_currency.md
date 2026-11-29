@@ -96,7 +96,7 @@ $$\hat s^{\text{USD}}_t = c_t + \tilde\beta_t - \operatorname{median}_{15\,\text
 - **Two blips in two days** on a thin book; the 60 s median handles them, but a longer sample will show how often they happen.
 - The rebuild test reuses S2's lag and window; errors under ~0.2 bp are at the resolution of our 1 s Chainlink prints.
 
-## 8 · Skill note (CLAUDE.md §7, skill 5: settlement currency and basis)
+## 8 · Practitioner note (skill 5: settlement currency and basis)
 
 A desk separates **currency basis** (USDT/USD) from **instrument basis** (perp vs spot, driven by funding) because they have different drivers and speeds, and correcting one with the other is a classic silent bias. The workflow: measure each leg against an independent anchor (here Coinbase USD), check the slope is −1 before trusting a decomposition, and decide live vs slow by comparing each leg's variance with the price's at the horizons the model trades on.
 

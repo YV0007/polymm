@@ -25,7 +25,7 @@ def make_plots(oos: pl.DataFrame, T: dict, G: pl.DataFrame, out: Path) -> None:
     head = T.get("headline", pl.DataFrame())
 
     # 1. skill vs horizon per family
-    # Why skip a family with no finite skill: the Fed mid did not move at all on the test days
+    # A family with no finite skill is skipped: the Fed mid did not move at all on the test days
     # (MSE of the mid = 0), so "skill vs mid" is undefined there.
     fams = [f for f in ("btc_15m", "btc_daily_ladder", "fed_dec_2026")
             if head.height and head.filter((pl.col("family") == f) & pl.col("skill").is_finite() & (pl.col("cand") != "x_mid")).height]
@@ -40,7 +40,7 @@ def make_plots(oos: pl.DataFrame, T: dict, G: pl.DataFrame, out: Path) -> None:
                 ax.errorbar([TAU_POS[t] for t in r["tau"]], r["skill"], yerr=r["skill_se"], marker="o", capsize=3, label=NAMES.get(c, c), color=COL.get(c))
             ax.axhline(0, color="k", lw=0.8)
             ax.set_xticks(range(4)); ax.set_xticklabels(["1", "5", "30", "60"])
-            # Why a zoomed axis: the raw model scores −150 to −250,000 at short horizons (its
+            # A zoomed axis: the raw model scores −150 to −250,000 at short horizons (its
             # level is off), which would flatten the candidates that matter into one line.
             top = float(h.filter(pl.col("skill").is_finite())["skill"].max())
             ax.set_ylim(-0.25, max(0.04, top * 1.4))

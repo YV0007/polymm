@@ -8,7 +8,7 @@ Reads reports/participants/maker_fills.parquet (makers.py) and writes
 Headline horizon: 60 s (D-024), with 1 s beside it (stage 4's tau*). Counted P&L = terms 1 + 2,
 the markout; the rebate is shown as an estimate; resolution P&L is shown, never counted (D-039).
 
-Why intervals by MARKET (15-minute window) and not by fill: fills of one wallet inside one window
+Intervals by MARKET (15-minute window) and not by fill: fills of one wallet inside one window
 share the same price path, so they are not independent; resampling whole windows keeps that
 dependence in the interval. Days would be the safer cluster but give only 9 resamples per wallet.
 """
@@ -29,7 +29,7 @@ SEED = 7
 
 def _boot_ci(num: np.ndarray, den: np.ndarray, rng: np.random.Generator) -> tuple[float, float]:
     """95 % interval of sum(num) / sum(den) with whole markets resampled (Poisson bootstrap).
-    Why Poisson weights: each market gets a Poisson(1) count, which approximates resampling with
+    Poisson weights: each market gets a Poisson(1) count, which approximates resampling with
     replacement and vectorises to one matrix product per wallet."""
     w = rng.poisson(1.0, size=(B, num.size))
     d = w @ den
@@ -58,7 +58,7 @@ def wallet_table(f: pl.DataFrame, takers: pl.DataFrame | None) -> pl.DataFrame:
     dp = (f.group_by("wallet", "date").agg((pl.col("size") * pl.col("M60")).sum().alias("d"))
           .group_by("wallet").agg((pl.col("d") > 0).sum().alias("days_pos")))
     w = w.join(dp, on="wallet", how="left").with_columns(
-        # Why these cut-offs: below 0.3 the wallet bought and sold within the same windows most of
+        # The cut-offs: below 0.3 the wallet bought and sold within the same windows most of
         # the time (quoting both sides); above 0.7 it almost only added to one side (a bettor)
         pl.when(pl.col("one_sided") < 0.3).then(pl.lit("two-sided"))
           .when(pl.col("one_sided") < 0.7).then(pl.lit("mixed")).otherwise(pl.lit("one-sided")).alias("style"))
@@ -172,7 +172,7 @@ def report(out: Path) -> None:
             "net60_lo", "net60_hi", "net60_usd", "reb_usd", "res_usd"]
     show = [c for c in show if c in r.columns]
     fmt = lambda d: d.select(show).with_columns(pl.col("wallet").map_elements(_short, return_dtype=pl.Utf8))
-    # transactions for Yehor to look up on Polygonscan: the largest fills of the top two-sided maker
+    # transactions to look up on Polygonscan: the largest fills of the top two-sided maker
     # (the market-making question is about them; the overall #1 can be a one-day bettor)
     topw = mm["wallet"][0] if mm.height else r["wallet"][0]
     sample = (f.filter(pl.col("wallet") == topw).sort("size", descending=True).head(5)

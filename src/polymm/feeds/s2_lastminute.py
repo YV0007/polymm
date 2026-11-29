@@ -68,7 +68,7 @@ def phi(z: np.ndarray) -> np.ndarray:
 
 
 def fee(p: np.ndarray) -> np.ndarray:
-    """Taker fee per share in $: f · p (1 − p). Why per share: the order size is 1 share everywhere here."""
+    """Taker fee per share in $: f · p (1 − p). Per share because the order size is 1 share everywhere here."""
     return FEE_RATE * p * (1 - p)
 
 
@@ -76,9 +76,9 @@ def fee(p: np.ndarray) -> np.ndarray:
 
 
 def load_book(root: Path, days: list[str], W: pl.DataFrame) -> pl.DataFrame:
-    """Every Up-token top-of-book update inside each resolved window, with both stamps. Why from
+    """Every Up-token top-of-book update inside each resolved window, with both stamps. From
     events/tob and not the 100 ms grid: the order-path test needs the book 37 ms after a decision, finer
-    than the grid's last-update-per-bin. Why the whole window and no age cut: in the last two minutes a
+    than the grid's last-update-per-bin. The whole window and no age cut: in the last two minutes a
     decided market (0.1 / 99.9 ¢) can go a minute without a change; the event is sent on every change,
     so a quiet book is a real, unchanged book, and dropping it would keep only the undecided windows."""
     tokens = btc15m_up_tokens(root, days[-1])
@@ -104,7 +104,7 @@ class Settle:
     def __init__(self, secs: np.ndarray, O: dict):
         self.t0 = int(secs[0])
         cl = O["chainlink"]["value"]
-        # Why forward-fill: 0.04 % of seconds have no print; the TWAP itself carries the last value
+        # Forward-fill: 0.04 % of seconds have no print; the TWAP itself carries the last value
         self.cl = pl.Series(cl).fill_nan(None).forward_fill().to_numpy()
         self.lcl = 1e4 * np.log(self.cl)
         self.cs = np.r_[0.0, np.cumsum(np.nan_to_num(self.cl))]
@@ -289,7 +289,7 @@ def recv_panel(S: Settle, W: pl.DataFrame, bk: pl.DataFrame, gt: np.ndarray, gco
     gi = np.clip(np.searchsorted(gt, t_ns, side="right") - 1, 0, len(gt) - 1)
     bi = np.clip(np.searchsorted(sec_of_basis, t_ns // NS, side="right") - 1, 0, len(bmed) - 1)
     comp_lbp = gcomp[gi] - bmed[bi]
-    # Why m_info = T − t for the composite: it is a price for "now" (not for second k), so the unknown
+    # m_info = T − t for the composite: it is a price for "now" (not for second k), so the unknown
     # seconds after k are filled with a fresh estimate; τ counts only the time still to come
     p_cp, _, _ = S.prob(T, k, comp_lbp, s2, (T * NS - t_ns) / NS, K)
     seen = book_at(bk, win, t_ns, "ts_recv")
@@ -395,7 +395,7 @@ def brier_skill(P: pl.DataFrame, rng: np.random.Generator, B: int = 4000) -> pl.
             bs = d[rng.integers(0, len(d), (B, len(d)))].mean(1)
             rows.append({"m_bin": mb, "fair": fv, "windows": len(d), "brier_minus_mid": round(float(d.mean()), 4),
                          "ci95": f"{np.percentile(bs, 2.5):+.4f} … {np.percentile(bs, 97.5):+.4f}",
-                         # Why only windows with a real difference: in a decided window p = 1.0000 vs a 99.95 ¢ mid
+                         # Only windows with a real difference: in a decided window p = 1.0000 vs a 99.95 ¢ mid
                          # differ by 2.5e-7; counting those as "fair better" says nothing
                          "windows_differing": int((np.abs(d) > 1e-4).sum()), "fair_better_pct": round(100 * float((d[np.abs(d) > 1e-4] < 0).mean()), 1) if (np.abs(d) > 1e-4).any() else None})
     return pl.DataFrame(rows).sort(pl.col("m_bin").str.extract(r"(\d+)").cast(pl.Int32), "fair")

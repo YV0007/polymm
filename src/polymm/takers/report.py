@@ -3,7 +3,7 @@
 Reads reports/takers/{wallets.parquet, fills.parquet, tables/*.csv, checks.json, build_checks.json}; writes
     reports/takers/summary.md
     research/takers/{concentration,timing_by_class,cancel_rule,maker_ex_topk,by_day}.png + the small tables as CSV
-Why the PNGs go to research/: reports/ is gitignored (data-sized), research/ holds what a reader needs to see.
+The PNGs go to research/: reports/ is gitignored (data-sized), research/ holds what a reader needs to see.
 """
 from __future__ import annotations
 
@@ -185,7 +185,7 @@ the floor the spread has to cover; it is the α of Glosten–Milgrom for this ma
 Classes (wallets with ≥ 100 fills; rules on the 95 % intervals): **follower** = up at 60 s and BTC had moved in its direction over the previous 1 s;
 **sniper** = follower reacting within 500 ms of the move (none found); **anticipator** = up at 60 s, BTC moves in its direction in the next 5 s, no
 pre-move (none found); **informed_other** = up at 60 s, no Binance signature; **impact** = up at 1 s, down at 60 s (own impact, reverts); **noise** = down
-at 60 s; **flat** = interval covers 0; **small** = < 100 fills. Why the 60 s interval decides "informed": a large order moves the mid itself, so a
+at 60 s; **flat** = interval covers 0; **small** = < 100 fills. The 60 s interval decides "informed": a large order moves the mid itself, so a
 positive 1 s markout can be the taker's own impact; by 60 s impact has reverted. tM_fair = the same markout against the BTC-implied fair value (not moved by the order).
 
 {_md(bc, ['cls', 'wallets', 'fills', 'vol_pct', 't_h', 'tM1', 'tM5', 'tM60', 'tM1_fair', 'tM60_fair', 'a1', 'a60', 'a1_usd', 'a60_usd', 'fee_usd', 'res_usd', 'size_p50', 'last2_fill_share'])}

@@ -83,7 +83,7 @@ def recv_series(root: Path, days: list[str]) -> tuple[int, dict[str, np.ndarray]
         t = g["t"].to_numpy()
         S = {}
         for s in s4.VENUES:
-            # Why series_on_venue_clock with the RECEIVE stamp: it ceils each update to the bin it became visible in
+            # series_on_venue_clock with the RECEIVE stamp: it ceils each update to the bin it became visible in
             # (the grid row itself), keeps only clean updates and stops the fill after 2 s, exactly as on venue time
             tv = g[f"{s}_ts_recv"].fill_null(0).to_numpy()
             px = g[f"{s}_micro"].to_numpy()
@@ -117,7 +117,7 @@ def composite_seconds(root: Path, days: list[str], secs: np.ndarray, t0v: int, V
                       s4_root: Path) -> np.ndarray:
     """S4's composite (R2s: lag, smoothing window and weights per venue) per second on the venue clock, with each
     day's own walk-forward parameters read from research/s4 (fitted on the days before that day; the first day,
-    training only in S4, takes the first scored day's). Why read, not refit: the parameters are S4's result and
+    training only in S4, takes the first scored day's). Read, not refit: the parameters are S4's result and
     the folds stay as they were scored."""
     nz, wt = pl.read_csv(s4_root / "venues.csv"), pl.read_csv(s4_root / "weights.csv").filter(pl.col("method") == "w_ls_smooth")
     sday = (secs * NS).astype("datetime64[ns]").astype("datetime64[D]").astype(str)
@@ -130,7 +130,7 @@ def composite_seconds(root: Path, days: list[str], secs: np.ndarray, t0v: int, V
         Z = np.column_stack([s4.convert(at_seconds(t0v, s4.trailing_mean(V[s], max(rows[s]["smooth_window_ms"] // 100, 1)), secs,
                                                    -(rows[s]["smoothed_lag_ms"] // 100)), beta_s, cl, s in s4.USD_VENUES) for s in s4.VENUES])
         wv = np.array([w[s] for s in s4.VENUES])
-        wv = wv / wv.sum()  # Why: rounded CSV weights must sum to 1 exactly (0.001 × 110 000 bp = 110 bp of level otherwise)
+        wv = wv / wv.sum()  # Rounded CSV weights must sum to 1 exactly (0.001 × 110 000 bp = 110 bp of level otherwise)
         m = sday == d
         comp = np.where(np.isfinite(Z).all(1), np.nan_to_num(Z) @ wv, np.nan)
         out[m] = comp[m]
@@ -152,7 +152,7 @@ def _at_sec(x_sec: np.ndarray, secs: np.ndarray, tb: np.ndarray, lag_s: int) -> 
 def expected_twap(tb: np.ndarray, win: np.ndarray, cl_sec_recv: np.ndarray, cl_by_sec: np.ndarray, secs: np.ndarray, s_now: np.ndarray) -> np.ndarray:
     """E[ln TWAP_T] (bp) at every bin: the mean of the printed averaged seconds that had reached us (the last
     received print is for second cl_sec_recv) and s_now for the rest. Seconds with no print count as future.
-    Why cumulative sums: 3.5 M bins × 60 seconds is one vectorised difference, not a loop."""
+    Cumulative sums: 3.5 M bins × 60 seconds is one vectorised difference, not a loop."""
     z = np.nan_to_num(cl_by_sec)
     cs, cn = np.r_[0, np.cumsum(z)], np.r_[0, np.cumsum(np.isfinite(cl_by_sec))]
     T = win + WIN_S
@@ -182,7 +182,7 @@ def up_probability(e_twap: np.ndarray, k_bp: np.ndarray, sig2: np.ndarray, m: np
 
 def fit_lambda(tb: np.ndarray, win: np.ndarray, e_twap: np.ndarray, sig2: np.ndarray, W: pl.DataFrame, train_wins: set) -> tuple[float, int]:
     """λ² = Σ e² / Σ σ² τ_eff over the training windows at the seconds to go in LAM_M, e = final − E[ln TWAP] (bp).
-    Why one number: S2 found the τ_eff law holds (variance ratio 0.9–1.3 by m); λ absorbs its average level
+    One number: S2 found the τ_eff law holds (variance ratio 0.9–1.3 by m); λ absorbs its average level
     so the probabilities are neither over- nor under-confident on the training days."""
     t0 = int(tb[0])
     num = den = 0.0
@@ -237,7 +237,7 @@ def ttg_bucket(m: np.ndarray) -> np.ndarray:
 def calibration(P: dict, book: np.ndarray, m: np.ndarray, win: np.ndarray, outcome: np.ndarray, test: np.ndarray, day: str) -> tuple[pl.DataFrame, pl.DataFrame]:
     """At whole seconds of the day's windows with a known outcome: Brier score per version and for the book, by
     time to go, with a window-bootstrap band on (model − book); and the reliability table of version b in
-    deciles. Why whole seconds: 100 ms bins add nothing to a 15-minute outcome and inflate the counts."""
+    deciles. Whole seconds: 100 ms bins add nothing to a 15-minute outcome and inflate the counts."""
     sec = test & np.isfinite(outcome) & np.isfinite(book) & (m > D_MAIN)
     rows, rel = [], []
     bucket = ttg_bucket(m)
@@ -380,7 +380,7 @@ def kappa(P: dict, book: np.ndarray, m: np.ndarray, win: np.ndarray, tb: np.ndar
         y[:-h] = book[h:] - book[:-h]
         y[:-h][win[h:] != win[:-h]] = np.nan
         base = np.isfinite(y) & np.isfinite(ctrl) & (book > BOOK_LO) & (book < BOOK_HI) & (m > D_MAIN + h / 10) & ((tb // NS - win) >= ROLL_S)
-        # Why versions a–c share one bin set and d does not: d exists only on days the simulator has run on
+        # Versions a–c share one bin set and d does not: d exists only on days the simulator has run on
         # (a per-second series); forcing it on every version would drop the lockbox day
         for v in ("a", "b", "c"):
             base &= np.isfinite(gaps[v])
@@ -524,7 +524,7 @@ def run(root: Path, days: list[str], out: Path, streams: Path = Path("reports/s5
         k_, kt_ = kappa(P, R["book"], m, win, tb, train, test, d)
         kap.append(k_)
         kap_ttg.append(kt_)
-        # Why write every bin of the day: Step 4 feeds the simulator with this series as the fair value
+        # Every bin of the day is written: Step 4 feeds the simulator with this series as the fair value
         pl.DataFrame({"t": tb[test], "win": win[test], "m_s": m[test], "book_c": R["book"][test], "p_a": P["a"][test], "p_b": P["b"][test],
                       "p_c": P["c"][test], "p_d": P["d"][test], "s_b_bp": S["b"][test], "e_twap_b_bp": E["b"][test], "k_bp": k_bp[test],
                       "sig2": sig2[test]}).write_parquet(streams / f"nowcast_{d}.parquet")

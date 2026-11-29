@@ -179,7 +179,7 @@ Three things the book has that our fair value does not (not tested here; listed 
 - **Our σ is one choice** (trailing hour). A better σ forecast is parked (A1.3). It could narrow the near-the-strike gap, but the Brier table says the book is already there.
 - **Variants tested:** 2 fair values × 4 policies × 5 thresholds at 25 ms, plus 16 latency variants. Read any single "significant" cell with that in mind.
 
-## 8 · Skill note (CLAUDE.md §7, skills 3 and 5)
+## 8 · Practitioner note (skills 3 and 5)
 
 **Before calling a gap mispricing, ask who is better calibrated.** A desk tests a model's disagreement with the market in three steps:
 1. **Does the market move toward the model?** This is the convergence slope $b$; it should rise with $h$.

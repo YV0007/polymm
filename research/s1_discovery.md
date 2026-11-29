@@ -183,7 +183,7 @@ Two cautions for S4:
 | Hyperliquid lags (block time) | **Confirmed.** | +230 … +570 ms, IS 0.002, half its response at ~500 ms |
 | Order stable across days | **Confirmed.** | Same leading group and follower order on all three days (perp and OKX swap on 11-14); hour-to-hour Spearman 0.94; Coinbase lag 70–90 ms in 8/8 hours; book $t_{50}$ 400 ms on every day |
 
-## 6 · Checkpoint for Yehor: the venue set
+## 6 · Checkpoint: the venue set
 
 Proposal for the S4 composite (D-048 records it as proposed until you decide):
 
@@ -206,7 +206,7 @@ The question for you: accept this set, or keep Bybit and spot in from the start 
 - **HY at 8 hours.** Enough for lags that agree in 8/8 hours, as all except spot's do. More hours only for spot.
 - **100 ms VECM shares are bounds, not points.** The 20 ms run is on 8 hours; a 20 ms run on all hours needs all tick tables (~2 GB/day), which is a burst-server job (~€0.40), worth doing with the weekday data.
 
-## 8 · Skill note (CLAUDE.md §7, skills 5 and 2)
+## 8 · Practitioner note (skills 5 and 2)
 
 This is cross-venue price discovery. A desk reads it in this order:
 1. **Clock and resolution first.** No lead is reported below the clock's precision, and the feed's own conflation (Bybit's 100 ms) is part of the venue's information speed for anyone consuming it.

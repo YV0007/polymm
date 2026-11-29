@@ -52,7 +52,7 @@ a day. It is a per-day *rate on capital*, the quantity D-017 ranks by, and optim
 ## What the proxy cannot see
 
 - **Queue position.** The fill share is $1000/(1000 + \text{depth at touch})$, pro rata. Real matching is FIFO: a new 1 000 USD quote behind
-  10 k USD at the touch fills last and only in sweeps, which is the toxic part of the flow (CLAUDE.md §4). Every score is an upper bound.
+  10 k USD at the touch fills last and only in sweeps, which is the toxic part of the flow (README §4.1). Every score is an upper bound.
 - **Rewards competition.** The reward share uses today's depth within the max spread; a new quoter changes it, and the farmers who hold the
   Fed ladder will not leave. Reward rates per market are the Gamma snapshot and change daily.
 - **Hedging and inventory (term ③).** Nothing here nets inventory across the Anthropic ladder or an NBA game's three markets; the score counts

@@ -5,7 +5,7 @@ Reads reports/competitors/maker_fills.parquet (build.py); writes makers.parquet,
 Units: ¢ per share unless USD. Maker view (D-024): h spread earned, M_τ markout, a_τ = h − M_τ adverse selection.
 "in-state" = BTC had moved ≥ x bps AGAINST the maker's fill over (t − Δ, t − 150 ms]: a Binance-aware maker would
 have cancelled that quote (the takers study, D-055, measured the same state from the other side).
-Why fill-weighted for timing and size-weighted for money: when is per decision, how much is per share.
+Fill-weighted for timing and size-weighted for money: when is per decision, how much is per share.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from .build import STATES
 MIN_FILLS = 200
 B = 1000
 SEED = 7
-MAIN = "in_2000_1"      # Why: the state D-055 found best on the trade-off (30 % of term ② for 17 % of volume)
+MAIN = "in_2000_1"      # The state D-055 found best on the trade-off (30 % of term ② for 17 % of volume)
 
 
 def _wmean(c: str) -> pl.Expr:

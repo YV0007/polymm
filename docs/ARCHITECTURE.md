@@ -1,8 +1,8 @@
 # Target architecture: storage, research compute, live engine
 
-> Status: **proposed, not yet decided** (agreed in discussion with Yehor on 2026-11-11). Each step
-> below becomes a D-NNN entry in `docs/DECISIONS.md` when it is built. Dates and step status live
-> in Notion (Global plan); this file holds the design and the measurements behind the dates.
+> Status: **proposed, not yet decided** (2026-11-11). Each step
+> below becomes a D-NNN entry in `docs/DECISIONS.md` when it is built. This file holds the design
+> and the measurements behind the dates.
 > Prices and provider details must be verified before choosing.
 
 ## 1. Why (measured 2026-11-11)
@@ -86,7 +86,7 @@ category ids for the long text ids (~half of a day's memory) or building the gri
                                           └──────────┬─────────────┘
                                                      │ small results only (MB)
                                               ┌──────▼──────┐
-                                              │ Laptop      │  code (git), Claude,
+                                              │ Laptop      │  code (git), editor,
                                               │ (thin)      │  dashboard, reports
                                               └─────────────┘
 
@@ -112,7 +112,6 @@ B2, AWS S3) lets polars read only the needed columns/row groups directly
 | Heavy compute | none | – | – | refresh, backtests, fits | – | live loop only |
 | Results / dashboard | small copies | – | yes | writes | – | – |
 | Secrets | SSH keys | never | – | storage keys | storage keys | **trading keys, only here** |
-| Claude | yes | – | – | may work here over SSH | – | never |
 
 Git holds what a human wrote (code, docs, decisions, setup scripts); never data, secrets or
 generated files. Every report records the commit it was built from.

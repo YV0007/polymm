@@ -1,7 +1,7 @@
-"""The frozen evaluation contract of the fair-value harness (Notion "Phase 1 plan — the harness", D-054).
+"""The frozen evaluation contract of the fair-value harness (D-054).
 
 Everything the judge depends on lives here as a constant, and `config_hash()` is written into every
-output. Why a hash: a feature batch is accepted only against the judge it was promised; a run scored
+output. The hash: a feature batch is accepted only against the judge it was promised; a run scored
 under a different contract must refuse to compare itself with an earlier one (E18).
 
 Units: seconds for time, log-odds for the mid, basis points for BTC moves, cents for prices.
@@ -25,7 +25,7 @@ WINDOW_S = 900  # btc_15m contract length
 EDGE_S = (30, 60)  # first 30 s of a window excluded; last 60 s kept out of the fit and scored apart (D10)
 BOOK_MAX_AGE_S = 10.0  # a book quote older than this is "unknown", not stale-but-usable
 SPOT_MAX_AGE_S = 2.0  # same for the BTC reference quote, perp or spot (S0: p50 staleness is ~130 ms; 2 s is a pipe incident)
-# Why the BTC source is a frozen constant (D-066): every feature and the Kalman benchmark are built from lnB, so a run
+# The BTC source is a frozen constant (D-066): every feature and the Kalman benchmark are built from lnB, so a run
 # on another reference series is another contract and must not compare itself with an earlier one (E18, the hash).
 # "perp" = Binance USDT-M futures bookTicker (feeds/tables/binance_perp_bbo; co-leads price discovery, D-048);
 # "spot" = Binance spot bookTicker (spot/spot_quotes; the only series back to 11-07, follows the perp by ~25 ms).
@@ -33,15 +33,15 @@ SPOT_MAX_AGE_S = 2.0  # same for the BTC reference quote, perp or spot (S0: p50 
 # the source since D-071 (2026-11-26); the perp is the control (`--btc-source perp`, scored on the same jump rows).
 BTC_SOURCE = "composite"
 _BTC_SOURCES = ("perp", "spot", "composite")
-# The composite's own settings. Why outside `frozen()` unless the source is the composite: adding a constant changes
+# The composite's own settings, outside `frozen()` unless the source is the composite: adding a constant changes
 # every hash, and the perp and spot contracts (f3ac9ff9dd79, 7698048c702f) must keep theirs; under the composite the
 # settings enter the hash as COMPOSITE, so equal and precision weights, or two and three venues, are different contracts.
-# Why equal weights (D-071): the noise variances differ by 1.5–1.6× at most, so precision weights could cut the composite's
-# noise by ~4 % at best, and weights fitted on yesterday miss by about that; equal won 9/9 vs 8/9 days. To revisit (Daily plan).
+# Equal weights (D-071): the noise variances differ by 1.5–1.6× at most, so precision weights could cut the composite's
+# noise by ~4 % at best, and weights fitted on yesterday miss by about that; equal won 9/9 vs 8/9 days. To revisit.
 _COMPOSITE = {"venues": ("binance_perp_bbo", "okx_bbo", "bybit_book"), "weights": "equal", "stale_s": 0.7, "noise_floor": 0.02}
 _COMPOSITE_WEIGHTS = ("equal", "precision")
 # The series the jump rows (|1 s move| ≥ JUMP_ROW_BP) and the jump days (most 1 s moves ≥ JUMP_DAY_BP) are selected on.
-# Why separate from the BTC source (2026-11-26, research/fv_composite.md caveat 1): a block selected on the candidate's own
+# Separate from the BTC source (2026-11-26, research/fv_composite.md caveat 1): a block selected on the candidate's own
 # series is a different row set per candidate (the composite flags 2–6 % fewer rows than the perp, because less venue noise
 # crosses 1 bp), so jump-block errors of two sources were not comparable. "same" keeps the old behaviour and the old hashes;
 # a series name fixes the selection to that series for every source and enters the hash as JUMP_REF (with COMPOSITE when
@@ -94,7 +94,7 @@ T_CLEAR = math.sqrt(13)
 T_MARGINAL = 2.0
 SIGN_ALPHA = 0.05
 D13_WEIGHTINGS = ("W1_none", "W2_horizon", "W3_horizon_huber")
-# Why two named weightings (D-062): the scored model is what D14 judges; the side model is fitted from the same
+# Two named weightings (D-062): the scored model is what D14 judges; the side model is fitted from the same
 # statistics and scored beside it, so the Huber question is answered on forward days, not by rerunning the past
 SCORED_WEIGHTING = "W2_horizon"  # 1/σ_h² horizon weights, squared loss
 SIDE_WEIGHTING = "W3_horizon_huber"  # 1/σ_h² + one-step Huber, reported as "W3"
@@ -147,7 +147,7 @@ def frozen() -> dict:
     out = {k: g[k] for k in sorted(g) if k.isupper() and not k.startswith("_")}
     if BTC_SOURCE == "composite" or _JUMP_REF == "composite":
         out["COMPOSITE"] = {k: _COMPOSITE[k] for k in sorted(_COMPOSITE)}
-    if _JUMP_REF not in ("same", BTC_SOURCE):  # Why only then: a reference equal to the source changes nothing, so the hash
+    if _JUMP_REF not in ("same", BTC_SOURCE):  # Only then: a reference equal to the source changes nothing, so the hash
         out["JUMP_REF"] = _JUMP_REF             # of comp_eq (d13e839382d7) is the production hash; perp/spot keep theirs under "same"
     return out
 

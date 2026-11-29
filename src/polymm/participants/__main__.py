@@ -4,8 +4,8 @@
     build     maker fills with wallets and markouts               -> reports/participants/maker_fills.parquet
     report    per-wallet league table, quantiles, checks         -> reports/participants/{wallets.parquet,summary.md,checks.json}
 
-Why its own entry point and not `polymm` in cli.py: cli.py is being edited by other chats; a
-module entry point keeps this study out of their files until it is worth wiring in.
+Its own entry point and not `polymm` in cli.py: cli.py has concurrent edits in flight; a
+module entry point keeps this study out of that file until it is worth wiring in.
 """
 from __future__ import annotations
 

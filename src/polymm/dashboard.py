@@ -1,6 +1,6 @@
 """`polymm dashboard`: gather every number the research dashboard shows into ONE JSON file.
 
-Why one file: the dashboard (a claude.ai artifact) reads attached files, and one upload per
+One file: the dashboard page reads attached files, and one upload per
 refresh keeps the daily update a single step; each section of the page is a dataset that
 picks its own key out of this file.
 
@@ -65,7 +65,7 @@ SERVER_CUT = "2026-11-07"   # the server store's first day (09:35:45.919 UTC); e
 
 
 def source_of(day: str) -> str:
-    """Which recorder a day's rows came from. Why by date: since 2026-11-10 data/ is a symlink to
+    """Which recorder a day's rows came from. By date: since 2026-11-10 data/ is a symlink to
     data_vps/, the one store of record, holding the laptop's rows before the server's first
     instant and the server's from then on (merge of 2026-11-10)."""
     if day < SERVER_CUT:
@@ -115,9 +115,9 @@ def recorder_health(data_dirs: dict[str, Path]) -> list[dict]:
     """Per UTC day, from the recorder's own `health` table (one row every 10 s): did it
     run, did it parse, how often did the venue cut the feed, did our event loop freeze.
 
-    Why from `health` and not logs: the table travels with the data in the nightly pull,
+    From `health` and not logs: the table travels with the data in the nightly pull,
     so the dashboard can judge a day without logging into the server.
-    Why diffs: the counters are cumulative since process start; a restart (uptime goes
+    Diffs: the counters are cumulative since process start; a restart (uptime goes
     down) restarts them at 0, so on that row the delta is the new value itself.
     Same source rule as `collection`: a day on the server copy beats the laptop copy."""
     out: dict[str, dict] = {}
@@ -130,7 +130,7 @@ def recorder_health(data_dirs: dict[str, Path]) -> list[dict]:
             files = sorted(dd.rglob("*.parquet"))
             if not files:
                 continue
-            # Why diagonal_relaxed: older files lack the columns added later (records.py rule).
+            # diagonal_relaxed: older files lack the columns added later (records.py rule).
             h = pl.concat([pl.read_parquet(f) for f in files], how="diagonal_relaxed").sort("ts_ns")
             restart = pl.col("uptime_s").diff().fill_null(0) < 0
             deltas = [pl.when(restart).then(pl.col(c)).otherwise(pl.col(c).diff()).fill_null(0).clip(0).sum().alias(c)
@@ -249,7 +249,7 @@ def queue_section(q_root: Path) -> tuple[dict, dict, list[dict]]:
     if not g:
         return {}, {}, []
     btc = pl.col("family") == "btc_15m"
-    # Why two policies only: "stale" (cancel when left alone or the fair value crosses our price, 128 ms)
+    # Two policies only: "stale" (cancel when left alone or the fair value crosses our price, 128 ms)
     # is what a quoter would run; "passive" (no cancel rule) shows what that rule is worth.
     pol = pl.col("policy").is_in(["stale", "passive"])
     fill = _records(q_root / "table_fill_type.parquet", ["policy", "family", "type", "model", "T", "n", "n_clusters", "mean", "se"], btc & pol)
@@ -340,7 +340,7 @@ def sim_section(sim_root: Path) -> tuple[dict, dict, list[dict]]:
     lat = _records(sim_root / "table_latency.parquet", ["rung", "fold", "lat_ms", "mean", "se", "fills"])
     fed = _records(sim_root / "table_fed.parquet") if (sim_root / "table_fed.parquet").exists() else []
     gate = [{"rung": int(k), **v} for k, v in (R.get("gate_b_by_rung") or {}).items()]
-    # Why fills > 0: a rung that sat out has mean exactly 0, which would "win" against losing rungs
+    # fills > 0: a rung that sat out has mean exactly 0, which would "win" against losing rungs
     test = [r for r in rungs if r["fold"] == "test" and r.get("mean") is not None and (r.get("fills") or 0) > 0]
     best = max(test, key=lambda r: r["mean"]) if test else {}
     lb = next((r for r in rungs if r["fold"] == "lockbox" and r["rung"] == best.get("rung")), {})
@@ -359,7 +359,7 @@ def sim_section(sim_root: Path) -> tuple[dict, dict, list[dict]]:
                         "ok": (inp.get("identity_err_max") or 0) < 1e-9})
             chk.append({"area": "simulator", "check": f"{d}: fair value at whole seconds = stage 3/4 walk-forward series", "result": str(inp.get("fair_grid_max_abs_err")),
                         "ok": inp.get("fair_grid_max_abs_err") == 0.0})
-            # Why two keys: since D-038 the event stream rebuilds every whole second from the book, the
+            # Two keys: since D-038 the event stream rebuilds every whole second from the book, the
             # Stoikov table and the BTC model (`fair_grid_reproduced`); the old 1 s stream only checked
             # the tick formula at the second's own BTC price. Either way the number must be ~0.
             te = inp.get("fair_grid_reproduced_max_abs_err", inp.get("fair_tick_at_own_spot_max_abs_err"))
@@ -409,7 +409,7 @@ def diag_section(root: Path) -> tuple[dict, dict, list[dict]]:
 def mm_benchmark(sim_root: Path, rung: int = 3, model: str = "pess") -> dict:
     """D-039: the benchmark to beat — a rung as a market maker, ① spread + ② adverse selection at 60 s + ④ rebate,
     ③ inventory left out, per 15-minute window under the pessimistic fill model, test days and lockbox.
-    Why without ③: inventory P&L does not scale with volume, has fat tails (a 0/1 resolution) and is not an edge we
+    Without ③: inventory P&L does not scale with volume, has fat tails (a 0/1 resolution) and is not an edge we
     can trade; the totals stay on the page, but only this number counts as market-making edge.
     Reads the per-event run: reports/sim once the refresh has rebuilt it on the event stream, else reports/sim_ev."""
     import polars as pl
@@ -441,7 +441,7 @@ def mm_benchmark(sim_root: Path, rung: int = 3, model: str = "pess") -> dict:
                    f"mm_{fold}_c1_c": c("c1_spread"), f"mm_{fold}_c2_c": c("c2_adverse"), f"mm_{fold}_c4_c": c("c4_rebate"),
                    f"mm_{fold}_net_c": round(100 * g["mm"].sum() / sh, 3) if sh else None,
                    f"mm_{fold}_c3_mean": round(g["c3_inventory"].mean(), 4), f"mm_{fold}_total_mean": round(g["pnl"].mean(), 4)})
-    # Why a verdict word: the page states it from the data, so it flips by itself the day the bound clears zero
+    # A verdict word: the page states it from the data, so it flips by itself the day the bound clears zero
     lo, lb = kp.get("mm_test_lo95"), kp.get("mm_lockbox_mean")
     kp["mm_beaten"] = "beaten" if lo is not None and lb is not None and lo > 0 and lb > 0 else "not beaten"
     return kp
@@ -460,7 +460,7 @@ def fair_ab_section(runs: dict[str, Path], diags: dict[str, Path]) -> tuple[dict
         if not j.exists():
             continue
         R = json.loads(j.read_text())
-        # Why read the tags: reports/sim is whatever the last refresh produced; the label must come from the run, not the folder
+        # Read from the tags: reports/sim is whatever the last refresh produced; the label must come from the run, not the folder
         stream = "per event" if R.get("fair_mode", "sec") == "event" else "1 s grid + BTC ticks"
         engine = R.get("engine", 1)
         parts = [pl.read_parquet(root / d / "band_windows.parquet").with_columns(pl.lit(d).alias("date"))
@@ -525,7 +525,7 @@ def nowcast_s0_section(s0_root: Path) -> tuple[dict, dict, list[dict]]:
             out.append(o)
         return out
 
-    st, inter, cov, ll, an = rows("staleness_pooled"), rows("intersection"), rows("coverage"), [r for r in rows("leadlag_clocks") if r.get("clock") == "venue"], rows("anomalies")  # Why venue: D-046
+    st, inter, cov, ll, an = rows("staleness_pooled"), rows("intersection"), rows("coverage"), [r for r in rows("leadlag_clocks") if r.get("clock") == "venue"], rows("anomalies")  # venue clock: D-046
     full = [r for r in inter if r.get("recorded_h", 0) >= 23.5]
     last = (full or inter)[-1] if inter else {}
     perp = next((r for r in st if r["source"] == "bn_perp"), {})
@@ -571,7 +571,7 @@ def nowcast_s1_section(s1_root: Path) -> tuple[dict, dict, list[dict]]:
     hy = rows("hy_pooled", ["y", "theta_ms", "theta_median_ms", "theta_min_ms", "theta_max_ms", "rho_max", "llr", "hours"])
     shares = rows("is_regimes", ["kind", "regime", "hours", "venue", "is_lo", "is_hi", "is_avg", "cs"], lambda r: r["kind"] in ("all", "session", "day"))
     pm = rows("pm_table")
-    # Why 1 and 2 bp only on the curve: the 5 bp bucket has 195 events in 4 hours, shown in the note, not tracked
+    # 1 and 2 bp only on the curve: the 5 bp bucket has 195 events in 4 hours, shown in the note, not tracked
     pm_curve = rows("pm_response_agg", ["thr_bp", "h_ms", "mean", "se", "events"], lambda r: r["thr_bp"] in ("1.0", "2.0"))
     resp = rows("response_agg", ["target", "h_ms", "mean", "se"], lambda r: r["base"] == "bn_perp")
     stab = rows("is_stability")
@@ -583,10 +583,10 @@ def nowcast_s1_section(s1_root: Path) -> tuple[dict, dict, list[dict]]:
             "s1_cb_lag_ms": g.get("cb", {}).get("theta_median_ms"), "s1_hl_lag_ms": g.get("hl", {}).get("theta_median_ms"),
             "s1_okx_lag_ms": g.get("okx", {}).get("theta_median_ms"), "s1_perp_is_avg": perp_all.get("is_avg")}
     chk = []
-    # Why skip empty values: a day whose tables were not in the bucket yet (11-20 on 2026-11-21) has no ranking
+    # Empty values are skipped: a day whose tables were not in the bucket yet (11-20 on 2026-11-21) has no ranking
     days = [r["value"] for r in stab if str(r.get("stat", "")).endswith("ranking by median IS midpoint") and r.get("value")]
     if days:
-        # Why groups, not the exact order: the three perps are co-leaders with near-equal shares, so their
+        # Groups, not the exact order: the three perps are co-leaders with near-equal shares, so their
         # order swaps from day to day (perp/OKX on 11-14) without meaning anything; a change of the leading
         # GROUP or of the followers' order would
         def groups(v):
@@ -635,7 +635,7 @@ def nowcast_s2_section(s2_root: Path) -> tuple[dict, dict, list[dict]]:
     point = next((r for r in reb if r["rebuild"] == "cl_point"), {})
     at = lambda m, k: next((r.get(k) for r in fc if r.get("m_s") == m), None)  # noqa: E731
     lag = {r["oracle"]: r.get("level_lag_s") for r in ker}
-    n_final = len(rows("rebuild_windows", lambda r: r["kind"] == "final"))  # Why not n/2: 203 ends but 202 starts
+    n_final = len(rows("rebuild_windows", lambda r: r["kind"] == "final"))  # not n/2: 203 ends but 202 starts
     kpis = {"s2_windows": n_final or None, "s2_stream_max_bp": stream.get("max_abs_bp"), "s2_cl_rebuild_max_bp": clmix.get("max_abs_bp"),
             "s2_comp_rebuild_median_bp": comp.get("median_abs_bp"), "s2_point_median_bp": point.get("median_abs_bp"), "s2_point_max_bp": point.get("max_abs_bp"),
             "s2_cl_lag_s": lag.get("chainlink"), "s2_pyth_lag_s": lag.get("pyth"), "s2_vr_60": at(60, "vr_tau_eff"),
@@ -776,7 +776,7 @@ def nowcast_s5_section(s5_root: Path) -> tuple[dict, dict, list[dict]]:
         base = {r["date"]: r for r in pess if r["variant"] == "base"}
         lead = {r["date"]: r for r in pess if str(r["variant"]).startswith("lead")}
         if base and lead:
-            # Why only the days that have a lead run: the lead's c is fitted on the days before, so the first
+            # Only the days that have a lead run: the lead's c is fitted on the days before, so the first
             # simulated day has none; comparing base over two days with lead over one would mix the days
             days = [d for d in days if d in lead and d in base]
             n = sum(base[d]["windows"] for d in days)
@@ -797,7 +797,7 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
     if not commit and (repo / "DEPLOYED_COMMIT").exists():
-        # Why: the burst server gets `git archive HEAD` (no .git) plus this file (D-043, D-063)
+        # The burst server gets `git archive HEAD` (no .git) plus this file (D-043, D-063)
         commit = (repo / "DEPLOYED_COMMIT").read_text().strip()[:7]
     fair_params = json.loads((fair_root / "fair_params.json").read_text()) if (fair_root / "fair_params.json").exists() else {}
     gate = json.loads((mk_root / "gate.json").read_text()) if (mk_root / "gate.json").exists() else {}
@@ -868,7 +868,7 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
     s_data, s_kpis, s_chk = sim_section(sim_root)
     kpis.update(s_kpis)
     chk += s_chk
-    # Why prefer `<diag_root>_ev`: D-038's diagnosis ran on the event stream the simulator now uses; the
+    # `<diag_root>_ev` is preferred: D-038's diagnosis ran on the event stream the simulator now uses; the
     # older one (1 s stream, 4 days) stays on disk for research/strategy_diagnosis.md but is no longer current.
     diag_ev = diag_root.parent / (diag_root.name + "_ev")
     g_data, g_kpis, _ = diag_section(diag_ev if (diag_ev / "table_oracles.parquet").exists() else diag_root)
@@ -905,7 +905,7 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
     chk += c_chk
     decs = dashboard_log.decisions(repo / "docs" / "DECISIONS.md")
     cur = [c for c in cards if c["status"] in ("current", "partial")]
-    # Why the newest current card as the headline: the header must say what the latest result is,
+    # The newest current card is the headline: the header must say what the latest result is,
     # not a fixed sentence about one stage that goes stale when the research moves on.
     head = max(cur, key=lambda c: (c["as_of"], -c["order"]), default={})
     kpis.update({"cards_current": len(cur), "cards_total": len(cards),
@@ -913,7 +913,7 @@ def build(repo: Path, out: Path, fair_root: Path, mk_root: Path, data_dirs: dict
                  "headline_as_of": head.get("as_of"), "headline_decision": head.get("decision"),
                  "last_decision": decs[0]["id"] if decs else None, "last_decision_date": decs[0]["date"] if decs else None,
                  "checks_failing": sum(1 for c in chk if not c.get("ok")), "checks_total": len(chk)})
-    # history: one snapshot per data date (a rerun on the same data replaces it). Why in dashboard_log/:
+    # history: one snapshot per data date (a rerun on the same data replaces it). In dashboard_log/:
     # it is tracked in git there; reports/ is not (the first run migrates the old file).
     hist_path = repo / dashboard_log.LOG_DIR / "history.json"
     old_hist = out.parent / "history.json"

@@ -12,7 +12,7 @@ kept only for t < T, the part the server never saw. After the merge:
   ~/.Trash/polymm-laptop-duplicates-<date>/  holds what the laptop recorded from T on
              (duplicates of the server's copy, recoverable until the Trash is emptied)
 
-Why the server wins after T: over the overlap (11-07 09:35 → 11-10 11:08) the server holds
+The server wins after T: over the overlap (11-07 09:35 → 11-10 11:08) the server holds
 2–6× more book changes and trades; the laptop-only rows are ≤ 0.2 % per day and sit in the
 server's one-second connection cuts (comparison in D-030).
 

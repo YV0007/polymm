@@ -6,12 +6,12 @@
     -> data/backfill/wallet_trades/mode=all/condition_id=<id>.parquet
     -> data/backfill/wallet_trades/mode=taker/condition_id=<id>.parquet
 
-Why the API and not our own `poly_activity` feed: the feed started on 2026-11-13 21:07 and
+The API and not our own `poly_activity` feed: the feed started on 2026-11-13 21:07 and
 misses 1–3 % of trades per hour; the API serves the whole history of a market and was more
 complete than the feed on the market we compared (994 vs 979 rows on 263 shared matches).
-Why both modes: the `all` rows carry no maker/taker flag; the `taker` rows are that flag.
+Both modes: the `all` rows carry no maker/taker flag; the `taker` rows are that flag.
 A maker row is an `all` row that is not the taker row of its transaction.
-Why one file per (mode, market), written once: a market is closed after 15 minutes, so its
+One file per (mode, market), written once: a market is closed after 15 minutes, so its
 trades never change; re-running skips finished files and only fetches what is missing.
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ COLS = ["timestamp", "condition_id", "token_id", "outcome", "outcome_index", "si
         "proxy_wallet", "transaction_hash"]
 SCHEMA = {"timestamp": pl.Int64, "condition_id": pl.Utf8, "token_id": pl.Utf8, "outcome": pl.Utf8, "outcome_index": pl.Int32,
           "side": pl.Utf8, "price": pl.Float64, "size": pl.Float64, "proxy_wallet": pl.Utf8, "transaction_hash": pl.Utf8}
-# Why 4 at a time with a pause: the Data API has no published limit for this endpoint; 4 parallel
+# 4 at a time with a pause: the Data API has no published limit for this endpoint; 4 parallel
 # requests stays polite and still finishes ~1,800 markets in well under an hour. 429s back off.
 CONCURRENCY = 4
 PAUSE_S = 0.15
@@ -59,7 +59,7 @@ async def _fetch_market(http: httpx.AsyncClient, cond: str, taker_only: bool) ->
         page = body.get("data") or []
         rows.extend({k: t.get(k) for k in COLS} for t in page)
         cursor = (body.get("pagination") or {}).get("next_cursor")
-        # Why the seen-set: a cursor that repeats would loop forever; stop instead of hanging
+        # The seen-set: a cursor that repeats would loop forever; stop instead of hanging
         if not page or not cursor or cursor in seen:
             break
         seen.add(cursor)
@@ -71,7 +71,7 @@ def _write(df: pl.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     df.write_parquet(tmp, compression="zstd")
-    os.replace(tmp, path)  # Why: a killed run leaves no half-written file that looks finished
+    os.replace(tmp, path)  # A killed run leaves no half-written file that looks finished
 
 
 async def download(conds: list[str], out: Path) -> dict:
@@ -94,7 +94,7 @@ async def download(conds: list[str], out: Path) -> dict:
         if done % 100 < 2:
             log.info("%d / %d files, %.0f s", done, 2 * len(conds), time.time() - t0)
 
-    # Why a generic user agent: no personal details go to outside services
+    # A generic user agent: no personal details go to outside services
     async with httpx.AsyncClient(timeout=30, headers={"User-Agent": "polymm-research/0.1"}) as http:
         await asyncio.gather(*(one(http, c) for c in conds))
     stats["seconds"] = round(time.time() - t0, 1)

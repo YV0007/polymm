@@ -3,8 +3,8 @@
    WsFeed × specs ──► queue ──► consumer ──► RawSink per feed   (flush every 30 s, worker thread)
    RestPoll × specs ─┘                                          health rows every 60 s
 
-Why a separate process from `polymm record`: the Polymarket recorder is the one that must
-never stop; a bug or a burst here cannot reach it. Why raw only: the VPS stores what the
+A separate process from `polymm record`: the Polymarket recorder is the one that must
+never stop; a bug or a burst here cannot reach it. Raw only: the VPS stores what the
 venue sent, stamped on receive; `parse.py` builds the tables once a day from it (D-042), so a
 parser bug costs a re-parse, never data.
 """
@@ -80,7 +80,7 @@ class WsFeed:
                             try:
                                 raw = await asyncio.wait_for(ws.recv(), timeout=spec.idle_s)
                             except asyncio.TimeoutError:
-                                # Why break and not continue: leaving the `async with` closes the
+                                # break rather than continue: leaving the `async with` closes the
                                 # socket; the loop below records the reconnect and opens a new one
                                 log.warning("idle [%s] conn_id=%d: no frame for %.0f s, reconnecting", spec.name, self.conn_id, spec.idle_s)
                                 self.idle_reconnects += 1
@@ -137,7 +137,7 @@ class Poller:
             r = await self.client.get(self.poll.url)
             ts = time.time_ns()
             r.raise_for_status()
-            # Why wrap: the raw stream of a feed then holds both its WebSocket frames and its
+            # Wrapped: the raw stream of a feed then holds both its WebSocket frames and its
             # REST answers, in receive order, and the parser tells them apart by `_rest`.
             line = orjson.dumps({"_rest": self.poll.name, "status": r.status_code, "body": r.json()}).decode()
             await self.queue.put((ts, self.feed, 0, line))
@@ -156,7 +156,7 @@ class FeedRecorder:
     def __init__(self, data_dir: Path, feeds: list[str] | None = None, flush_interval_s: float = 30, zstd_level: int = 12):
         names = feeds or list(FEEDS)
         self.specs = {n: FEEDS[n] for n in names}
-        for s in self.specs.values():  # Why fail early: a missing secrets file is a setup error, not a reconnect loop
+        for s in self.specs.values():  # Fail early: a missing secrets file is a setup error, not a reconnect loop
             if s.auth_env and not Path(os.path.expanduser(s.auth_env)).exists():
                 raise SystemExit(f"feed {s.name}: secrets file {s.auth_env} not found")
         self.queue: asyncio.Queue = asyncio.Queue(maxsize=200_000)
@@ -187,7 +187,7 @@ class FeedRecorder:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, self._request_stop, sig)
         tasks = [asyncio.create_task(f.run(), name=f"ws:{n}") for n, f in self.feeds.items()]
-        # Why only the periodic polls here: on_connect polls are fired by the feed itself
+        # Only the periodic polls here: on_connect polls are fired by the feed itself
         tasks += [asyncio.create_task(p.run(), name=f"poll:{p.feed}") for p in self.pollers if not p.poll.on_connect]
         tasks += [asyncio.create_task(self._snapshot_loop(), name="snapshots")]
         consumer = asyncio.create_task(self._consumer(), name="consumer")

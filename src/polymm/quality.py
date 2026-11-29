@@ -8,14 +8,14 @@ runs every check below over the replay's derived tables (`tob`, `depth_1s`,
     reports/<date>/quality.md                  one page: check table + excluded list
     reports/<date>/clean_windows_strict.parquet windows trimmed to [t_start, last_verified]
 
-Why a separate step from `replay`: replay answers "can the book be rebuilt?";
+A separate step from `replay`: replay answers "can the book be rebuilt?";
 quality answers "which stretches of the day may an analysis use, and does the
 data behave the way the exchange semantics say it should?" (books not crossed,
 trades at the touch, YES/NO mirrored, clocks sane). Every later notebook starts
 from `clean_windows_strict.parquet`, so a bad day is excluded once, here, not
 rediscovered in each analysis.
 
-Why DuckDB for the checks: `tob` is ~40 M rows per day. DuckDB streams Parquet
+DuckDB for the checks: `tob` is ~40 M rows per day. DuckDB streams Parquet
 with projection pushdown and spills to disk, so the checks run on an 8 GB laptop
 without loading a 3 GB frame; the few small results come back as polars frames.
 Every check is a function of a DuckDB connection that holds views named like the
@@ -41,14 +41,14 @@ from .replay import NS, ReplayConfig, Replayer, _dates_covering
 log = logging.getLogger(__name__)
 
 # ---- thresholds ------------------------------------------------------------------
-# Why one dict: thresholds are judgement calls that will move as we learn the
+# One dict: thresholds are judgement calls that will move as we learn the
 # feed; keeping them in one place (and in the report) makes a re-grade a one-line
 # change and makes every PASS/WARN/FAIL traceable to a number.
 THRESHOLDS: dict[str, float] = {
     # coverage: share of subscribed time inside strict clean windows, per family
     "coverage_strict_pass": 0.85,
     "coverage_strict_warn": 0.70,
-    # Why lower for btc_15m: a token lives ~45 min and every window end loses up
+    # Lower for btc_15m: a token lives ~45 min and every window end loses up
     # to one REST anchor interval (10 min) of unverified tail; 85 % is unreachable
     # by construction, 60 % is what a healthy day delivers.
     "coverage_strict_pass_btc_15m": 0.60,
@@ -61,7 +61,7 @@ THRESHOLDS: dict[str, float] = {
     "empty_side_time_fail": 0.05,
     "spread_outlier": 0.20,  # spread above this is an outlier (fed/ladder tails are far narrower)
     "spread_outlier_time_warn": 0.01,
-    # Why 180 s: in the last ~3 minutes of a 15 m window the price is 0.01 or 0.99
+    # 180 s: in the last ~3 minutes of a 15 m window the price is 0.01 or 0.99
     # and nobody quotes the losing side (measured: all empty-side time sat in
     # minutes 12-14); before that a one-sided live book is a real anomaly.
     "live_window_tail_s": 180.0,
@@ -70,7 +70,7 @@ THRESHOLDS: dict[str, float] = {
     "mirror_px_warn": 0.99,
     "mirror_kept_share_warn": 0.05,  # A1: kept outcome-1 deltas / outcome-0 deltas
     # trades vs book
-    # Why not ~100 %: a taker order that walks several levels prints one trade
+    # Not ~100 %: a taker order that walks several levels prints one trade
     # message per level; from the pre-sweep book the later ones sit above the ask
     # (or below the bid). They are consistent with the taker side, not errors.
     "trade_in_spread_pass": 0.90,
@@ -162,7 +162,7 @@ def grade_lo(value: float | None, warn_above: float, fail_above: float) -> str:
 def _files(root: Path, layer: str, table: str, t0: int, t1: int) -> list[str]:
     """Parquet files of a raw table for the dt= partitions that can hold [t0, t1).
 
-    Why by date and not by Parquet statistics (as replay does): the raw views are
+    By date and not by Parquet statistics (as replay does): the raw views are
     filtered on ts_recv_ns in SQL anyway, and DuckDB prunes row groups by its own
     min/max statistics; an extra day of files costs nothing measurable."""
     out: list[str] = []
@@ -176,7 +176,7 @@ def _files(root: Path, layer: str, table: str, t0: int, t1: int) -> list[str]:
 def load_assets(data_dir: Path) -> pl.DataFrame:
     """asset_id -> condition_id, family, outcome_index, sibling, market_slug.
 
-    Why not `replay.load_market_index` alone: the quality checks also need the
+    Not `replay.load_market_index` alone: the quality checks also need the
     slug (BTC 15-minute windows carry their start time in it) and the sibling
     token id in a frame that DuckDB can join on."""
     files = sorted((data_dir / "reference" / "markets").rglob("*.parquet"))
@@ -192,7 +192,7 @@ def load_assets(data_dir: Path) -> pl.DataFrame:
     df = pl.concat(parts, how="diagonal_relaxed")
     if "outcome_index" not in df.columns:
         df = df.with_columns(pl.lit(None, dtype=pl.Int32).alias("outcome_index"))
-    # Why the Yes/Up fallback: `outcome_index` exists only from 2026-11-07 (A1);
+    # The Yes/Up fallback: `outcome_index` exists only from 2026-11-07 (A1);
     # before that outcome 0 is Yes/Up by Polymarket's clobTokenIds convention.
     df = df.with_columns(
         pl.when(pl.col("outcome_index").is_not_null()).then(pl.col("outcome_index"))
@@ -219,7 +219,7 @@ def open_views(con: duckdb.DuckDBPyConnection, data_dir: Path, derived_dir: Path
     if tmp_dir is not None:
         tmp_dir.mkdir(parents=True, exist_ok=True)
         con.execute(f"set temp_directory = '{tmp_dir}'")
-    # Why a memory cap: the laptop has 8 GB and other things running; DuckDB spills
+    # A memory cap: the laptop has 8 GB and other things running; DuckDB spills
     # window functions and sorts to temp_directory instead of getting killed.
     con.execute("set memory_limit = '3GB'")
     con.execute("set preserve_insertion_order = false")
@@ -254,21 +254,21 @@ def define_window_views(con: duckdb.DuckDBPyConnection, t0: int, t1: int) -> Non
     with `last_verified` inherited from the sibling token. `tob_cw`: tob rows
     inside a loose window with the time until the next row of that asset (`dur_ns`).
 
-    Why clip to the event span: replay closes the last window of every token at
+    Clipped to the event span: replay closes the last window of every token at
     t1 (`end_reason = end`), midnight for a full day, even for a BTC 15-minute
     token that went silent at 10:00 when it was unsubscribed. Time-weighted
     numbers would otherwise count 14 h of a book nobody was recording.
-    Why inherit the sibling's verification: in the A1 era outcome 1 is rebuilt by
+    The sibling's verification is inherited: in the A1 era outcome 1 is rebuilt by
     mirroring outcome 0 and its redundant REST snapshots are not stored, so it
     never gets a verifying snapshot of its own; a verified outcome-0 book verifies
     the mirror (938/938 REST checks in replay_report §2). Pre-A1 both tokens are
     verified independently and the inheritance changes nothing.
-    Why ASOF JOIN for tob: windows of one asset are disjoint and sorted, so "the
+    ASOF JOIN for tob: windows of one asset are disjoint and sorted, so "the
     window whose start is the latest one <= ts" is the only candidate, and ASOF
     finds it in one sorted pass instead of a range join over 40 M x 1 k rows.
-    Why time weights: `tob` has a row per event, so counting rows over-weights
+    Time weights: `tob` has a row per event, so counting rows over-weights
     busy minutes; `dur_ns` lets every check report seconds as well as rows."""
-    # Why exclude reconnect rows from the span: replay writes a `reconnect` tob row
+    # Reconnect rows are excluded from the span: replay writes a `reconnect` tob row
     # for every initialised book, including a 15-minute token unsubscribed an hour
     # earlier; its last REAL event is where the subscribed time ends.
     con.execute("""
@@ -307,7 +307,7 @@ def _df(con: duckdb.DuckDBPyConnection, sql: str) -> pl.DataFrame:
 
 
 def wquantile(hist: pl.DataFrame, value: str, weight: str, q: float) -> float | None:
-    """Quantile of a histogram (value, count). Why histograms: a day has ~40 M
+    """Quantile of a histogram (value, count). Histograms: a day has ~40 M
     deltas; DuckDB's quantile_cont keeps every value per group in memory and ran
     out of it, while a histogram at 0.1 ms resolution is a few thousand rows and
     gives the same number to the resolution we report."""
@@ -398,7 +398,7 @@ def check_coverage(con: duckdb.DuckDBPyConnection, t0: int, t1: int, th: dict = 
                    count(*) filter (where event_type = 'snapshot_rest') as snap_rest,
                    count(distinct ts_recv_ns) filter (where event_type = 'reconnect') as reconnects  -- one break = one instant (D-022)
             from book_events group by 1 order by 1""")
-        # Why only full hours: the first/last hour of a window is short by construction.
+        # Only full hours: the first/last hour of a window is short by construction.
         full = per_hour.filter((pl.col("hour") * NS >= t0) & ((pl.col("hour") + 3600) * NS <= t1))
         med = float(full["rows"].median()) if full.height else 0.0
         thin = full.filter(pl.col("rows") < th["thin_hour_frac"] * med) if med else full.head(0)
@@ -431,7 +431,7 @@ def check_book_sanity(con: duckdb.DuckDBPyConnection, th: dict = THRESHOLDS) -> 
     window it is either a transient between two frames of one update or a bug.
     Reported as rows and time-weighted seconds; the seconds are what matter.
 
-    Why two passes into small temp tables: `tob_cw` is a 40 M-row ASOF join plus
+    Two passes into small temp tables: `tob_cw` is a 40 M-row ASOF join plus
     a window function; evaluating it once per question cost 200 s. One pass
     aggregates everything per (asset, window), a second builds a spread
     histogram per family; every number below comes from those few rows."""
@@ -474,7 +474,7 @@ def check_book_sanity(con: duckdb.DuckDBPyConnection, th: dict = THRESHOLDS) -> 
                               grade_lo(cs, th["crossed_seconds_warn"], th["crossed_seconds_fail"]), "s",
                               f"{int(cn):,} rows, {100 * cs / secs if secs else 0:.3f} % of window time"))
         esh = es / secs if secs else None
-        # Why info only: a far-out-of-the-money ladder strike has no bid for hours
+        # Info only: a far-out-of-the-money ladder strike has no bid for hours
         # and a BTC 15-minute window has no quotes before its start; both are
         # market structure, not recorder faults. The graded version below looks
         # only at live 15-minute windows, where a one-sided book is suspicious.
@@ -515,12 +515,12 @@ def a1_start(con: duckdb.DuckDBPyConnection, t0: int, t1: int) -> int | None:
     """First instant the recorder dropped a mirrored outcome-1 row (decision A1),
     from the health counters; None if the day never ran with A1.
 
-    Why health and not a per-hour row ratio: the switch happened mid-hour on
+    Health and not a per-hour row ratio: the switch happened mid-hour on
     2026-11-07; the counter gives the exact instant, the ratio only the hour."""
     if "health" not in _views(con):
         return None
     try:
-        # Why sql().fetchall(): execute().fetchone() leaves an unfinished result on
+        # sql().fetchall(): execute().fetchone() leaves an unfinished result on
         # the connection and the next query raises ResourceInUse.
         rows = con.sql("select min(ts_ns) from health where mirror_dropped > 0").fetchall()
     except duckdb.BinderException:  # column absent on days before A1 existed
@@ -612,7 +612,7 @@ def check_trades(con: duckdb.DuckDBPyConnection, th: dict = THRESHOLDS) -> Resul
     Each trade is first tied to its fill delta: the nearest size decrease (within
     +-1 s) at the trade's price on the side it consumed, on its own token (taker
     BUY consumes the SELL side at p) or on the sibling (the same level stored as
-    the sibling's BUY side at 1-p). Why not the labeller's `fill` rows: the
+    the sibling's BUY side at 1-p). Not the labeller's `fill` rows: the
     labeller names one trade per delta, but one taker order that hits several
     makers at one level produces several trade messages and ONE delta, so the
     other trades would look unmatched; and it tags every size decrease at that
@@ -620,7 +620,7 @@ def check_trades(con: duckdb.DuckDBPyConnection, th: dict = THRESHOLDS) -> Resul
 
     Reference book = the replayed top of book just BEFORE the fill delta
     (`least(trade ts, delta ts) - 1 ns`), or as of the trade's receive time when
-    no delta was found. Why: the delta that removes the filled level usually lands
+    no delta was found. The delta that removes the filled level usually lands
     before the trade message; judged against the post-fill book a taker BUY would
     look like it traded below the ask. Only trades whose reference instant lies
     inside a loose clean window and whose book is valid are judged."""
@@ -705,7 +705,7 @@ def check_trades(con: duckdb.DuckDBPyConnection, th: dict = THRESHOLDS) -> Resul
             from events_labeled e left join assets a using (asset_id) group by 1 order by 1""")
         t2 = lab.select(pl.col("n_down").sum(), pl.col("n_fill").sum(), pl.col("n_trades").sum(), pl.col("exact_size").sum()).row(0)
         for fam, nd, nf, nt, ex in [("all", *t2)] + [tuple(x) for x in lab.iter_rows()]:
-            # Why this check: a trade should explain ONE delta (the level it consumed),
+            # The check: a trade should explain ONE delta (the level it consumed),
             # so fill rows / distinct matched trades should be ~1. The labeller's
             # nearest-trade rule is one-directional (delta -> trade), so every cancel
             # at the same price within 1 s of a trade inherits its label.
@@ -726,7 +726,7 @@ def check_latency(con: duckdb.DuckDBPyConnection, th: dict = THRESHOLDS) -> Resu
     One SQL pass builds a histogram per (minute, family) at 0.1 ms resolution;
     quantiles, per-hour tables and the drift fit are computed from it in polars.
     Drift is the least-squares slope of the per-minute 5th percentile against
-    time. Why p5 and not the median: the floor of the latency distribution is
+    time. p5 and not the median: the floor of the latency distribution is
     clock offset + network minimum; the median moves with load (busy minutes are
     slower) and would show the day's activity profile, not clock drift."""
     r = Result()
@@ -882,7 +882,7 @@ def _binance_mid_1s(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
 
 def _poly_live_grid(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     """1 s grid of the LIVE BTC 15-minute Up token: (sec, slug, start_s, mid).
-    Why only the live window: the next two windows are subscribed early but their
+    Only the live window: the next two windows are subscribed early but their
     strike is not set yet, so their price does not follow BTC."""
     if not _register_btc15(con):
         return pl.DataFrame(schema={"sec": pl.Int64, "slug": pl.String, "start_s": pl.Int64, "mid": pl.Float64})
@@ -906,7 +906,7 @@ def _spot_direction(con: duckdb.DuckDBPyConnection, th: dict) -> Result:
         .group_by("slug").agg(pl.col("bmid").sort_by("sec").first().alias("open"), pl.col("sec").min().alias("open_sec"),
                               pl.col("start_s").first())
     opens = opens.filter(pl.col("open_sec") - pl.col("start_s") <= 60)  # the feed must have been up at the open
-    # Why 0.1 / 0.05 %: the market's reference open is a Chainlink price, which
+    # 0.1 / 0.05 %: the market's reference open is a Chainlink price, which
     # sits a few basis points away from the Binance mid; only moves clearly larger
     # than that, with a token price clearly away from 0.5, carry a direction.
     g = poly.join(opens, on="slug", how="inner").join(bz, on="sec", how="inner") \
@@ -928,8 +928,8 @@ def xcorr_1s(poly: pl.DataFrame, bz: pl.DataFrame, max_lag: int = 30) -> pl.Data
     """Cross-correlation of 1 s returns: Binance log-mid change at t vs Polymarket
     mid change at t + lag, pooled over markets. Positive lag = Binance leads.
 
-    Why diffs and not levels: both series are random walks; levels correlate at
-    every lag. Why pooled: one 15-minute window has ~900 points and a discrete
+    Diffs and not levels: both series are random walks; levels correlate at
+    every lag. Pooled: one 15-minute window has ~900 points and a discrete
     (1 c) Polymarket price; pooling across windows is what makes the peak visible."""
     g = poly.join(bz, on="sec", how="inner").sort(["slug", "sec"])
     g = g.with_columns(
@@ -987,7 +987,7 @@ def strict_windows(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     """clean_windows trimmed to [t_start, last_verified], windows never verified
     dropped, plus each asset's strict coverage share of its subscribed time.
 
-    Why trim to last_verified: replay knows a window went bad only when the next
+    Trimmed to last_verified: replay knows a window went bad only when the next
     snapshot disagrees; the dropped delta may sit anywhere after the last
     snapshot that agreed. Everything after that point is unproven."""
     return _df(con, """
@@ -1085,7 +1085,7 @@ def run_quality(cfg: QualityConfig) -> Result:
         s0 = time.perf_counter()
         try:
             res.extend(fn())
-        except Exception as e:  # Why: one broken check must not hide the others' numbers
+        except Exception as e:  # One broken check must not hide the others' numbers
             log.exception("check %s failed", name)
             res.checks.append(Check(name, "check crashed", "all", None, 0, "", FAIL, "int", repr(e)[:200]))
         timings[name] = time.perf_counter() - s0

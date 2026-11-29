@@ -1,6 +1,6 @@
 """Thin async REST clients for Gamma (catalogue) and CLOB (exchange).
 
-Why one small module and not the official SDK: we only read four endpoints,
+One small module and not the official SDK: we only read four endpoints,
 the SDK pulls in signing/wallet code we do not need for recording, and keeping
 the HTTP layer tiny makes it obvious what we depend on when Polymarket changes it.
 """
@@ -63,7 +63,7 @@ def _f(x, default=None) -> float | None:
 class PolyRest:
     def __init__(self, ep: Endpoints):
         self.ep = ep
-        # Why an honest UA: Gamma/CLOB are public, but identifying the client is
+        # An honest UA: Gamma/CLOB are public, but identifying the client is
         # polite and makes our traffic attributable if they ever ask.
         self.http = httpx.AsyncClient(
             timeout=httpx.Timeout(20.0), headers={"User-Agent": "polymm-recorder/0.1 (research)"}

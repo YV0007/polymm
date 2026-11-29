@@ -92,7 +92,7 @@ class MarketParser:
     def reconnect(self, ts_recv_ns: int, conn_id: int, conds: list[str] | None = None) -> None:
         """Record where a connection broke.
 
-        Why a row: analysis must be able to see where the stream broke without
+        Written as a row: analysis must be able to see where the stream broke without
         consulting logs. asset_id is always "". condition_id "" = the break applies
         to every book (one shared connection). With one connection per family
         (D-022) the recorder passes that connection's markets, and we write one row
@@ -100,7 +100,7 @@ class MarketParser:
         stale, they kept streaming on their own connection."""
         self.stats.reconnects += 1
         buf = self.buffers["book_events"]
-        # Why None vs []: None = unknown scope (legacy single connection), mark all;
+        # None vs []: None = unknown scope (legacy single connection), mark all;
         # [] = the connection carried no markets, nothing went stale.
         for cond in [""] if conds is None else conds:
             buf.append((ts_recv_ns, 0, "", cond, "reconnect", None, None, None, None, "", None, None, None, conn_id))
@@ -160,7 +160,7 @@ class MarketParser:
             changes.append((ch.get("asset_id", ""), ch.get("side", ""), price, size, ch.get("hash", ""),
                             _f(ch.get("best_bid")), _f(ch.get("best_ask"))))
 
-        # Why (decision A1): one order shows up twice in a message, once per token
+        # Decision A1: one order shows up twice in a message, once per token
         # (YES bid p == NO ask 1-p, same size). If the outcome-1 changes of this
         # message are EXACTLY the mirror of the outcome-0 changes (as multisets:
         # Counter, so duplicates must match too), they carry no information and are

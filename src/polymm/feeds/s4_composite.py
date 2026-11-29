@@ -55,7 +55,7 @@ LABEL = {"bn_perp": "Binance perp", "okx": "OKX perp", "bybit": "Bybit perp", "b
 
 def venue_series(root: Path, days: list[str], price: str) -> tuple[int, dict[str, np.ndarray]]:
     """Every venue's log price × 1e4 (bp) on one venue-time 100 ms axis over all days. price = 'micro' | 'mid'.
-    Why venue time (D-046): a venue's lag is a property of the venue, not of our network path."""
+    Venue time (D-046): a venue's lag is a property of the venue, not of our network path."""
     ws = read_table(root, "feeds_clean_windows", days)
     parts = []
     for d in days:
@@ -126,7 +126,7 @@ def signature_fit(sig: pl.DataFrame, fit_min=SIG_FIT_MIN) -> pl.DataFrame:
 def three_cornered_hat(Z: np.ndarray) -> np.ndarray:
     """Noise variance per venue from the pairwise differences of aligned, converted series (rows = seconds,
     columns = venues): Var(z_i − z_j) = r_i² + r_j² when the noises are independent; least squares over
-    all pairs. Why it helps: the true price cancels in every difference, so no σ has to be modelled."""
+    all pairs. It helps because the true price cancels in every difference, so no σ has to be modelled."""
     k = Z.shape[1]
     A, v = [], []
     for i, j in itertools.combinations(range(k), 2):
@@ -139,7 +139,7 @@ def three_cornered_hat(Z: np.ndarray) -> np.ndarray:
 
 
 def inverse_variance(r2: np.ndarray, floor: float = 1e-4) -> np.ndarray:
-    """w_i = (1/r_i²) / Σ_j (1/r_j²). Why the floor: a noise estimate at or below zero (a stale, batched
+    """w_i = (1/r_i²) / Σ_j (1/r_j²). The floor: a noise estimate at or below zero (a stale, batched
     venue can show one) must not get infinite weight."""
     p = 1 / np.maximum(r2, floor)
     return p / p.sum()
@@ -176,7 +176,7 @@ def simplex_ls(G: np.ndarray, h: np.ndarray, yy: float) -> tuple[np.ndarray, flo
 
 
 def ls_moments(Z: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
-    """Moments of the regression in deviations from the venues' row mean. Why deviations: in levels every
+    """Moments of the regression in deviations from the venues' row mean. Deviations because in levels every
     venue is ~110 000 bp and they are 0.9999 correlated (the fit would be numerically blind); because the
     weights sum to 1, y − m = Σ w_i (z_i − m) holds for any common m, so the level cancels exactly."""
     m = Z.mean(1, keepdims=True)
@@ -190,7 +190,7 @@ def ls_moments(Z: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, fl
 class Converted:
     """Each venue converted to Chainlink's level, per second, for any (lag, smoothing window).
     The W = 1 series are kept (they are used by every rung); smoothed ones are rebuilt on demand.
-    Why rebuild instead of storing all 5 × 16 × 6 = 480 series: that is ~1 GB, and only ~10 are used."""
+    Rebuilt instead of storing all 5 × 16 × 6 = 480 series: that is ~1 GB, and only ~10 are used."""
 
     def __init__(self, secs, t0, V, Vmid, beta_s, cl):
         self.secs, self.t0, self.V, self.beta_s, self.cl = secs, t0, V, beta_s, cl

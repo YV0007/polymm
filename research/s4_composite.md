@@ -111,6 +111,6 @@ Out-of-sample R² for the Polymarket 15m Up mid's change over the next 0.2 / 0.5
 - **The ¢ figures are a sensitivity, not P&L.** At the money, 1 bp ≈ 2.7 ¢ with 5 min to go and ≈ 10 ¢ with 30 s to go. Whether the book already knows this price is Step 3 ($\beta_h$).
 - **A smaller error on Chainlink** is only valuable if Chainlink is what the book converges to. The edge test is against the book, not against Chainlink.
 
-## 7 · Skill note (CLAUDE.md §7, skill 5: fair-value construction)
+## 7 · Practitioner note (skill 5: fair-value construction)
 
 A desk builds a composite against **the price that settles**, not against an abstract "true" price, and checks the noise model's assumptions before trusting its weights. Two textbook estimators failed here for textbook reasons: no bounce to measure (signature plot), and correlated noise across the perps (pairwise). The regression on the target survived because it makes no independence assumption. The common mistake is reporting the planned method's weights without checking that its noise estimates are positive and its venues independent.

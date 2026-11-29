@@ -2,7 +2,7 @@
 
 Subjects: **ML** (validation, leakage, overfitting), **statistics** (dependent observations, again), **coding** (window sums with `cumsum` + `searchsorted`, the shuffled-target check).
 Quick test: `learning/L002_walk_forward.py` (6 s on `reports/takers/fills.parquet`; output saved in `L002_walk_forward.out`). Date: 2026-11-19.
-Harness item: **D10** of the judge (Notion, Phase 1).
+Harness item: **D10** of the judge (phase 1).
 
 ## 1. Where this sits in the project
 

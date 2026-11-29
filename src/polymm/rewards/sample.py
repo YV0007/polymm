@@ -75,7 +75,7 @@ def run_sampler(data_root: Path, every_s: int = 600, count: int = 18) -> None:
     """Snapshot the reward configs, then sample every paying, unresolved market `count` times."""
     m = snapshot(data_root)
     now = datetime.now(timezone.utc)
-    # Why parse: end dates come as ISO strings ("…T00:00:00Z"); comparing strings let markets that
+    # Parsed: end dates come as ISO strings ("…T00:00:00Z"); comparing strings let markets that
     # ended earlier today through (first run, 2026-11-10)
     end = pl.col("end_date").str.to_datetime(strict=False, time_zone="UTC")
     m = m.filter((pl.col("rate_per_day") > 0) & pl.col("yes_token").is_not_null() & (end.is_null() | (end > pl.lit(now))))

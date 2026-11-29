@@ -9,12 +9,12 @@ feeds/tables/binance_perp_bbo (`venue_bins`), `spot` the Binance spot bookTicker
 slope, the age bands, the Kalman benchmark, the `spot_ok` mask, which keeps its name for the readers of the table and
 means "the BTC reference quote at t is valid") is source-agnostic.
 
-Why a regular clock and not one row per book event (A4, decided 2026-11-20): the forecast is asked at
+A regular clock and not one row per book event (A4, decided 2026-11-20): the forecast is asked at
 every instant a quote rests, so time is the right measure, and a burst of 50 deltas in one second is one
 observation of the state, not fifty. Rows near BTC moves are not over-represented by construction, so the
 sampling weight is 1 (QUIET_KEEP = 1.0); the knob stays for phase 2, when the table carries many features.
 
-Why 100 ms: the shortest horizon is 0.1 s and the S1 response was measured on this clock (D-048). Targets
+100 ms: the shortest horizon is 0.1 s and the S1 response was measured on this clock (D-048). Targets
 are then array shifts, not as-of joins: y_h[i] = x[i + n_h] − x[i], which makes the leakage tests exact.
 
 Nothing is interpolated. A source that has not spoken since t − 3 s shows its 3 s old quote and the age;
@@ -115,12 +115,12 @@ def venue_bins(root: Path, t0: int, t1: int, table: str = "binance_perp_bbo") ->
     """Last mid per 100 ms bin inside [t0, t1) ns from a feeds table (`feeds/tables/<table>/dt=*/hour=*/*.parquet`,
     schema of feeds/parsers.py: ts_recv ns, conn_id, bid, ask, …). Same frame and same bin rule as `spot_bins`.
 
-    Why file by file: the perp bookTicker is ~90 M rows a day (40× the spot), so one global sort of the day would not
+    File by file: the perp bookTicker is ~90 M rows a day (40× the spot), so one global sort of the day would not
     fit the laptop; each hour file is reduced to its ≤ 36 000 bins first, and the few bins that straddle two files
     (the recorder rotates files a few seconds after the hour) are reduced again at the end.
-    Why the day after is scanned too: the last seconds of a UTC day sit in the next day's hour=00 file for the same
+    The day after is scanned too: the last seconds of a UTC day sit in the next day's hour=00 file for the same
     reason; the ts_recv filter takes only what belongs to [t0, t1), and a missing partition is simply no files.
-    Why `sort_by("ts").last()` inside the group and not a global sort: ts_recv is our receive clock, so within a file
+    `sort_by("ts").last()` inside the group and not a global sort: ts_recv is our receive clock, so within a file
     it is already monotone; the per-group sort is cheap insurance for a reconnect that interleaves two connections."""
     files = _files(root / "feeds" / "tables" / table, _dates_between(t0 // NS, t1 // NS + 3600))
     if not files:
@@ -230,7 +230,7 @@ def trailing_sigma(lnB_sec: np.ndarray, window_s: int, min_obs: int) -> np.ndarr
 def slope_logodds(lnB: np.ndarray, K: np.ndarray, sigma: np.ndarray, tau_eff: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Digital-option slope s = ∂x/∂lnB = φ(d) / (σ√τ_eff · p(1−p)) in log-odds per unit log return, and p = Φ(d).
 
-    Why log-odds and not price: the target is the mid in log-odds, so the feature must be in the same units;
+    Log-odds and not price: the target is the mid in log-odds, so the feature must be in the same units;
     dividing the price delta by p(1−p) is the chain rule through x = ln(p/(1−p))."""
     with np.errstate(invalid="ignore", divide="ignore"):
         sv = sigma * np.sqrt(tau_eff)
@@ -242,13 +242,13 @@ def slope_logodds(lnB: np.ndarray, K: np.ndarray, sigma: np.ndarray, tau_eff: np
 
 # ---- age bands (design A, research/fv_gap_synthesis.md §6) ------------------------------------------------
 
-# Why these edges: the S1 curve has t50 ≈ 400 ms and t80 ≈ 1 s, so the ages where the unabsorbed share changes
+# These edges: the S1 curve has t50 ≈ 400 ms and t80 ≈ 1 s, so the ages where the unabsorbed share changes
 # fastest are 0–1 s; the 2–5 s band is the control that should carry ~0 at the plateau. They are feature
 # constants, not judge constants: the frozen contract (config.py) and its hash are unchanged, so this run is
 # comparable with the 2 s-gap run of 2026-11-20.
 AGE_BAND_EDGES_S = (0.0, 0.2, 0.5, 1.0, 2.0, 5.0)  # m_k = s_t · (lnB[t − e_k] − lnB[t − e_{k+1}]); the five sum to the 5 s move
 OWN_BAND_EDGES_S = (0.0, 0.5, 2.0)  # u_k = x[t − e_k] − x[t − e_{k+1}]; the two sum to the 2 s own move
-# Why a size term: the binned conditional mean E[y | m0] is concave in |m0| (research/fv_bands_analysis.md §2.3): the
+# A size term: the binned conditional mean E[y | m0] is concave in |m0| (research/fv_bands_analysis.md §2.3): the
 # pass-through at 0.25 s is 0.40 for a 1 bp move and 0.12 for a 25 bp move, and one β can only fit their size-weighted
 # average (0.23). b0 = m0 · min(|m0|, c) lets the rate fall linearly with size up to the cap c and stay flat beyond it,
 # so the model stays linear in its coefficients (same ridge, folds, tiers, leakage tests). c is chosen from the binned
@@ -262,14 +262,14 @@ BEND_C = 0.3  # log-odds; ≈ 6 bp at the median slope
 def age_bands(lnB: np.ndarray, x: np.ndarray, s: np.ndarray, win: np.ndarray, spot_ok: np.ndarray, book_ok: np.ndarray, s_ok: np.ndarray) -> dict[str, np.ndarray]:
     """The gap split by the age of the BTC increment: m0 … m4 (slope-scaled BTC bands) and u0, u1 (own-move bands).
 
-    Why: one window averages the book's response over the age of the move (fv_gap_synthesis.md §3); with
+    One window averages the book's response over the age of the move (fv_gap_synthesis.md §3); with
     t50 ≈ 400 ms a 1.9 s old increment is mostly priced and a 100 ms old one is not. One column per age
     band lets the ridge fit measure the remaining response π[F(a+h) − F(a)] band by band instead of
     assuming it. The own move is split the same way so its (non-reverting) part gets its own coefficient
     instead of being subtracted one-for-one.
-    Why the slope at t for every band: the slope changes slowly within 5 s, and one scale keeps the partition
+    The slope at t for every band: the slope changes slowly within 5 s, and one scale keeps the partition
     identity Σ_k m_k = s_t (lnB_t − lnB_{t−5 s}) exact.
-    Why the same validity as `g`: both ends of a band must be known quotes inside the same 15-min window
+    The same validity as `g`: both ends of a band must be known quotes inside the same 15-min window
     and the slope at t must exist; a band that straddles a window boundary or a stale feed is NaN."""
     n = len(lnB)
     out: dict[str, np.ndarray] = {}
@@ -292,8 +292,8 @@ def age_bands(lnB: np.ndarray, x: np.ndarray, s: np.ndarray, win: np.ndarray, sp
     m0 = out["m0"]
     out["b0"] = m0 * np.minimum(np.abs(m0), BEND_C)  # NaN where m0 is NaN, 0 where it is 0; odd in m0 like m0 itself
     # Test columns (2026-11-26, research/fv_perp_tests.md; not in the core set, no hash change: feature constants only).
-    # Why r0: the fresh BTC return unscaled, in bp. If the ridge gives it weight next to m0, the slope s_t misses state
-    # the data knows (a scale test of the conversion). Why m0t / m0a: m0 split by direction relative to the mid, toward
+    # r0: the fresh BTC return unscaled, in bp. If the ridge gives it weight next to m0, the slope s_t misses state
+    # the data knows (a scale test of the conversion). m0t / m0a: m0 split by direction relative to the mid, toward
     # 0.5 (the contract becomes less decided) or away; a symmetric feature cannot carry an asymmetric response.
     e0, e1 = int(round(AGE_BAND_EDGES_S[0] / C.STEP_S)), int(round(AGE_BAND_EDGES_S[1] / C.STEP_S))
     out["r0"] = band(lnB, spot_ok, e0, e1, None) * 1e4
@@ -372,7 +372,7 @@ def build_day(root: Path, day: str, tokens: pl.DataFrame, strikes: dict[int, flo
     # -- BTC reference (C.BTC_SOURCE): last mid per bin, carried forward up to SPOT_MAX_AGE_S --
     lnB, spot_ok = series_on_grid(btc_bins(root, t_lo, t_hi), grid_t)
     # -- the jump reference (C.jump_ref()): the series the jump rows and jump days are selected on; "same" = lnB itself --
-    # Why: a block selected on the candidate's own series is a different row set per candidate (config.py, _JUMP_REF)
+    # A block selected on the candidate's own series is a different row set per candidate (config.py, _JUMP_REF)
     lnR = lnB if C.jump_ref() in ("same", C.BTC_SOURCE) else series_on_grid(ref_bins(root, t_lo, t_hi), grid_t)[0]
 
     # -- σ: trailing realized vol of 1 s returns, from the whole-second grid rows, known at t --

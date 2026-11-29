@@ -26,7 +26,7 @@ SETTLE_AVG_S = 60.0  # 15m settles on a 60 s TWAP
 
 
 def norm_cdf(x: np.ndarray) -> np.ndarray:
-    """Φ via erf (Abramowitz–Stegun 7.1.26, |error| < 1.5e-7). Why not scipy: one function
+    """Φ via erf (Abramowitz–Stegun 7.1.26, |error| < 1.5e-7). Not scipy: one function
     does not justify a dependency, and 1e-7 is far below a 0.1¢ tick."""
     x = np.asarray(x, float)
     z = np.abs(x) / math.sqrt(2.0)
@@ -38,7 +38,7 @@ def norm_cdf(x: np.ndarray) -> np.ndarray:
 
 
 def _phi_logodds_np(d: np.ndarray) -> np.ndarray:
-    """log-odds of Φ(d), with the same clip as `logit`. Why numpy on the eager frame and not a
+    """log-odds of Φ(d), with the same clip as `logit`. numpy on the eager frame and not a
     polars UDF: several UDFs in one with_columns run in parallel threads, and polars' lazy numpy
     import is not thread-safe there (a run on 2026-11-09 died with "'module' object does not
     support item assignment"). A plain column-by-column loop has no threads to race."""
@@ -70,14 +70,14 @@ def add_book(g: pl.DataFrame) -> pl.DataFrame:
 
 def fit_stoikov(train: pl.DataFrame, h: int = 5, n0: float = 200.0) -> pl.DataFrame:
     """Mean next-h-seconds log-odds mid move per (family, spread bucket, imbalance bucket).
-    Why shrink by n/(n+n0): a bucket seen 30 times should not move the fair value as much
+    Shrinkage by n/(n+n0): a bucket seen 30 times should not move the fair value as much
     as one seen 30,000 times."""
     return stoikov_from_sums(stoikov_sums(train, h), n0)
 
 
 def stoikov_sums(g: pl.DataFrame, h: int = 5) -> pl.DataFrame:
     """Per bucket: the SUM of next-h-second moves and the COUNT (one small table per day).
-    Why sums, not the mean: sums and counts of several days simply add up, so the table for
+    Sums, not the mean: sums and counts of several days simply add up, so the table for
     days 1..k is built from k tiny per-day tables instead of keeping every day's rows (D-035)."""
     return (g.filter(pl.col(f"x_mid_f{h}").is_not_null())
             .group_by("family", "spr_b", "imb_b")
@@ -92,7 +92,7 @@ def stoikov_from_sums(sums: pl.DataFrame, n0: float = 200.0) -> pl.DataFrame:
 
 
 def apply_stoikov(g: pl.DataFrame, table: pl.DataFrame) -> pl.DataFrame:
-    # Why join only the key columns and attach the result (D-035): a join rebuilds EVERY column
+    # Only the key columns are joined and the result attached (D-035): a join rebuilds EVERY column
     # of the left frame (a full copy of a 1–2 GB day); joining the 3 keys copies 3 columns, and
     # with_columns shares the untouched ones. maintain_order="left" keeps rows aligned with g.
     k = ["family", "spr_b", "imb_b"]
@@ -146,7 +146,7 @@ MODEL_COLS = ("x_model", "x_or_sigma", "x_or_basis", "x_or_zero", "x_or_lead1")
 def add_anchor(g: pl.DataFrame, book: str, model: str, half_life_s: int, out: str) -> pl.DataFrame:
     """x_anch = x_model + EWMA_h(x_book − x_model), per token, time-aware on our 1 s clock.
 
-    Why (found 2026-11-08): the model's CHANGES lead the mid (a ≥ 0.02 log-odds model move in
+    Found 2026-11-08: the model's CHANGES lead the mid (a ≥ 0.02 log-odds model move in
     the last second is followed by a same-direction mid move within 5 s 72 % of the time),
     but its LEVEL sits a median 0.35 log-odds off the market (σ, Chainlink gap, risk
     pricing). The EWMA offset carries the book's level; what remains of the model is the
@@ -195,7 +195,7 @@ def ladder_monotone(g: pl.DataFrame, col: str, out: str) -> tuple[pl.DataFrame, 
         if np.any(np.diff(seg) > 0):
             fixed[a:b] = pav_decreasing(seg)
     L = L.with_columns(logit(pl.Series(fixed)).alias(out))
-    # Why a key-only join: see apply_stoikov (a full join copies the whole day)
+    # A key-only join: see apply_stoikov (a full join copies the whole day)
     m = g.select("asset_id", "sec").join(L.select("asset_id", "sec", out), on=["asset_id", "sec"], how="left", maintain_order="left")[out]
     g = g.with_columns(m).with_columns(pl.coalesce(pl.col(out), pl.col(col)).alias(out))
     return g, {"groups": len(starts), "groups_violating_0.5c": viol}

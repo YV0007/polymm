@@ -29,7 +29,7 @@ import pandas as pd
 from common import RAW, REPORTS, config, match_key, read_jsonl, wei
 
 HORIZONS = [("1m", 60), ("5m", 300), ("15m", 900), ("1h", 3600), ("6h", 21600)]
-# Why: the first review covered fills to 2026-11-08; the refresh reports both periods side by side so a decaying
+# The first review covered fills to 2026-11-08; the refresh reports both periods side by side so a decaying
 # edge shows up as a change, not as a blended average.
 PERIOD_SPLIT = os.environ.get("PERIOD_SPLIT", "2026-11-08T21:00:00Z")
 AGGR_WINDOW_S = 10   # how long after t+L the copier may wait for a same-direction taker print
@@ -144,7 +144,7 @@ def load_tape(mid: int) -> tuple[np.ndarray, np.ndarray, dict]:
     """Per-fill prints on the Yes axis: (ts_ms sorted, yes_price, {d: (ts, yes_vwap)}).
 
     The third item splits prints by the TAKER's Yes-axis direction d (+1 buy Yes / sell No, -1 the reverse).
-    Why: a taker buying Yes pays the ask. The price another taker paid in the same direction is the closest
+    A taker buying Yes pays the ask. The price another taker paid in the same direction is the closest
     thing to "the ask a copier would have hit" that a trade tape can give (there is no book history).
     """
     rows = []

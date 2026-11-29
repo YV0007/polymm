@@ -1,6 +1,6 @@
 """UniverseWatcher: turns family *rules* into the set of live tokens.
 
-Why: BTC 15-minute markets are new markets every 15 minutes, each with new
+BTC 15-minute markets are new markets every 15 minutes, each with new
 token ids. A static token list would be stale before the first file is
 written. So the config names families, and this class answers, every minute,
 "which slugs should exist right now?", resolves them through Gamma, and tells
@@ -51,7 +51,7 @@ class UniverseWatcher:
                 today = datetime.fromtimestamp(now, tz).date()
                 for k in range(fam.lookahead_days + 1):
                     d = today + timedelta(days=k)
-                    # Why ET date: the slug carries the calendar date of the 12:00 ET resolution.
+                    # ET date: the slug carries the calendar date of the 12:00 ET resolution.
                     out.append((fam, f"{fam.slug_prefix}-{d.strftime('%B').lower()}-{d.day}-{d.year}"))
             elif fam.kind == "fixed_event":
                 out.append((fam, fam.event_slug or ""))
@@ -67,7 +67,7 @@ class UniverseWatcher:
         refreshed: list[MarketInfo] = []
 
         for fam, slug in self.desired_slugs(now):
-            # Why retry throttling: a 15m slug may not exist yet; no point hitting
+            # Retry throttling: a 15m slug may not exist yet; no point hitting
             # Gamma for it more than once per refresh interval.
             if self._missing.get(slug, 0) > now - self.cfg.recorder.universe_refresh_s * 0.9:
                 continue

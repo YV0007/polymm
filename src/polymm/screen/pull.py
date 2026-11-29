@@ -7,8 +7,8 @@ trades, and open interest. One folder per market under reports/screen/markets/<c
     DATA  GET /v2/trades?condition=&taker_only=true&limit=1000[&cursor=]   taker rows, newest first
     DATA  GET /v2/oi?condition=a,b,…      open interest in USD, 20 per call
 
-Why sample by family with a cap: ranking needs every family represented, and the busiest families (sports, BTC 15m)
-would otherwise take every slot. Why ≤ 4 concurrent + a pause: the Data API has no published limit for these routes;
+Sampled by family with a cap: ranking needs every family represented, and the busiest families (sports, BTC 15m)
+would otherwise take every slot. ≤ 4 concurrent + a pause: the Data API has no published limit for these routes;
 D-045 downloaded 1 800 markets this way without a 429.
 """
 from __future__ import annotations
@@ -37,8 +37,8 @@ TRADE_SCHEMA = {"timestamp": pl.Int64, "price": pl.Float64, "size": pl.Float64, 
 
 def sample(u: pl.DataFrame, target: int = 360, cap: int = 40, floor: int = 6) -> pl.DataFrame:
     """Top markets per family by 24 h volume, cap per family lowered until the total fits the target.
-    Why a floor: a family with 3 markets keeps all 3; the cap only trims the big families."""
-    # Why keep closed Up/Down windows: they ARE the family's tape (universe.updown_history); they bypass the cap
+    A floor: a family with 3 markets keeps all 3; the cap only trims the big families."""
+    # Closed Up/Down windows are kept: they ARE the family's tape (universe.updown_history); they bypass the cap
     keep = u.filter(pl.col("closed_window") & pl.col("yes_token").is_not_null())
     u = u.filter(~pl.col("closed_window") & pl.col("accepting_orders") & pl.col("yes_token").is_not_null() & (pl.col("volume24h") > 0))
     while True:

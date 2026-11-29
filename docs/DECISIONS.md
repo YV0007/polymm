@@ -842,3 +842,10 @@ Template:
 - **Rejected:** rewiring markouts alone this week (half a chain); adding `bybit_bbo` to the production venues (new hash, no judge run, and the 100 ms result says it would not change anything); caching empty venue days with a marker file (the partition may simply be missing).
 - **Ref:** `research/refresh_fetch.md` §5, `src/polymm/fv/composite.py` (`venue_bins_cached`, `composite_bins`, `SHORT`), `src/polymm/fv/stream.py` (`--btc-source`), `tests/test_fv_composite.py` (unchanged, 7 pass); D-038, D-039, D-064, D-066, D-069, D-070, D-071, D-072, D-073.
 - **Status:** active (plan awaiting Yehor's go).
+
+### D-075 · 2026-11-29 · Dashboard builds and HTML pages leave git; comments lose the `Why:` tag
+- **Decision:** `dashboard_log/`, `docs/DASHBOARD.md`, `ops/dashboard_at.sh` and every `*.html` are gitignored and untracked (kept locally). The weekly refresh no longer commits `dashboard_log/`; `polymm dashboard` still writes every build there, and `dashboard_log/CHANGELOG.md` remains the readable history. In the code, the `# Why:` prefix and the "Why X:" sentence openers are rewritten as plain comments with the same content; comments no longer name people, chats, Notion pages or the dashboard page.
+- **Why:** the repository is now a public research presentation (README of 2026-11-29). The three walkthrough pages made GitHub count the project as half HTML; the dashboard builds are review state, not research results; the comment tags were a working convention, not something a reader of the code needs.
+- **Amends:** D-061 (3: builds kept in git → kept locally), D-025 (dashboard doc path).
+- **Ref:** `.gitignore`, `ops/weekly_refresh.sh`, `src/polymm/dashboard_log.py`, `ops/burst.sh` (`pull`).
+- **Status:** active.

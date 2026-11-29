@@ -6,7 +6,7 @@
 #
 #   ops/burst.sh bg 'DAYS=2026-11-14..2026-11-24 ops/fv_perp_run.sh'     then  ops/burst.sh log
 #
-# Why one process per day for the build: a perp day is ~90 M bookTicker rows; the reader reduces it hour by hour
+# One process per day for the build: a perp day is ~90 M bookTicker rows; the reader reduces it hour by hour
 # (fv/data.py venue_bins), so one day peaks at a few GB and six at once fit the 64 GB ccx43 with room to spare.
 set -euo pipefail
 cd "$(dirname "$0")/.."

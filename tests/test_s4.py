@@ -13,7 +13,7 @@ def _venues(n=200_000, r=(0.2, 0.4, 0.8), sigma=0.3, seed=1):
 
 
 def test_simplex_ls_recovers_inverse_variance_weights():
-    # Why this is the right answer: with independent noise and the truth as the target, the best
+    # This is the right answer: with independent noise and the truth as the target, the best
     # unbiased average is the inverse-variance one, so the constrained regression must find it
     s, Z = _venues()
     w, _ = s4.simplex_ls(*s4.ls_moments(Z, s))

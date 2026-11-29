@@ -11,7 +11,7 @@ day's probes, however many days there are.
                      from all probes at once: pooled_mean, then the same post-processing
                      (wide, back-of-queue penalty, x*, Gate verdict, λ fit, walk-forward fill model).
 
-Why exact, not approximate: mean and clustered SE need only (n, W, S) per cluster, and a
+Exact, not approximate: mean and clustered SE need only (n, W, S) per cluster, and a
 cluster that spans two days (a Fed market) is merged by adding its two days' sums before the
 SE is formed. Numbers equal the all-at-once ones up to summation order (≤ 1e-12 relative).
 """
@@ -35,7 +35,7 @@ ROWS = ("fill_rows",)  # kept as rows, not summed
 
 def as_read(P: pl.DataFrame) -> pl.DataFrame:
     """Probes as the analysis reads them from probes.parquet (stop as text, Float32 → Float64).
-    Why apply it to in-memory batches too: sums then equal those computed from the written file."""
+    Applied to in-memory batches too: sums then equal those computed from the written file."""
     return P.with_columns(pl.col("stop").cast(pl.String), pl.col(pl.Float32).cast(pl.Float64))
 
 
@@ -120,7 +120,7 @@ def pool(days: dict[str, dict[str, pl.DataFrame]], dates: list[str]) -> tuple[di
             continue
         t = pooled_mean(s)
         if name in TOX_BY:
-            # Why policy in the pivot index: the old code pivoted each policy's table separately
+            # policy in the pivot index: the old code pivoted each policy's table separately
             t = wide(t, TOX_BY[name] + ["policy"])
             if name == "tox_x":
                 t = A.back_of_queue_penalty(t, ["model", "policy"])

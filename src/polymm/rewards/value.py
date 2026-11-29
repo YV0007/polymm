@@ -7,8 +7,8 @@ R3  Cost of resting all day where the rewards are scored. From the stage-5 probe
 
         cost per day ≈ 1440 × E[filled_200 × (M60 + rebate)] / 100 × size / 200
 
-    Why 200-share probes scaled linearly: the largest size the probes track; for bigger quotes the
-    filled share of a taker's volume falls, so this overstates the cost (conservative). Why market ×
+    200-share probes scaled linearly: the largest size the probes track; for bigger quotes the
+    filled share of a taker's volume falls, so this overstates the cost (conservative). Market ×
     hour clusters: the Fed family has only a handful of markets, so stage 5's per-market clusters
     give meaningless SEs (2 clusters); fills cluster by hour of news flow (stage 4's rule for slow
     families). Placement mapping: our quote at the best price = "touch", deeper = "behind" (an upper
@@ -63,7 +63,7 @@ def placement_cost(probes: pl.DataFrame, policy_cancel: dict | None = None) -> p
 def net_value(shares: pl.DataFrame, cost: pl.DataFrame, pools: dict[str, float], by: list[str] | None = None) -> pl.DataFrame:
     """Per (yes, [by…], candidate): mean share under each bracket → rewards/day; cost/day by mapping
     the candidate's placement to touch/behind; net and yield per USD of capital.
-    Why per day (by=["date"]): today's pool is applied to every recorded day, and 11-06's book was
+    Per day (by=["date"]): today's pool is applied to every recorded day, and 11-06's book was
     ~5× thinner than 11-07/08, so pooling the days roughly doubles the share (audit finding 2)."""
     by = by or []
     r = (shares.group_by("yes", *by, "cand", "quote", "size")

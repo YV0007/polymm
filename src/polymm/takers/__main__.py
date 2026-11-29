@@ -4,7 +4,7 @@
     wallets  per-wallet profile, taxonomy, tests      -> reports/takers/wallets.parquet, tables/*.csv, checks.json
     report   summary.md and figures                   -> reports/takers/summary.md, research/takers/*.png
 
-Why a module entry point: cli.py is being edited by other chats (same reason as polymm.participants).
+A module entry point: cli.py has concurrent edits in flight (same reason as polymm.participants).
 """
 from __future__ import annotations
 

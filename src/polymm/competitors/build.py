@@ -5,8 +5,8 @@
     Data API rows: all rows minus the taker row = the makers of the match  │
     Binance spot trades, venue clock (price at t ± Δ)                      ─┘
 
-Why rebuild rather than read reports/participants/maker_fills.parquet: that table stops at 11-14 and belongs to another
-chat's pipeline; the join is the same (D-045) and takes a minute.
+Rebuilt rather than read from reports/participants/maker_fills.parquet: that table stops at 11-14 and belongs to an earlier
+pipeline; the join is the same (D-045) and takes a minute.
 
 Sign convention (maker view, D-024):
     s = +1 maker BOUGHT YES, -1 maker SOLD YES;  P = the maker's price in YES terms
@@ -88,7 +88,7 @@ def maker_fills(prints: pl.DataFrame, makers: pl.DataFrame) -> pl.DataFrame:
         # the maker's own level vs the pre-trade touch: 0 at the touch, > 0 the taker swept past the touch, < 0 price-improving
         (100 * pl.when(pl.col("s") == -1).then(pl.col("P") - pl.col("ask")).otherwise(pl.col("bid") - pl.col("P"))).round(1).alias("level_c"),
         (pl.col("s") == pl.col("print_s")).alias("side_agrees"),
-        (-pl.col("s")).alias("taker_dir"),   # Why: add_binance signs the BTC move by `taker_dir`; -s makes + = against the maker
+        (-pl.col("s")).alias("taker_dir"),   # Add_binance signs the BTC move by `taker_dir`; -s makes + = against the maker
     ).with_columns(*[(pl.col("h") - pl.col(f"M{k}")).alias(f"a{k}") for k in TAUS],
                    pl.when(pl.col("level_c").abs() < 0.05).then(pl.lit("touch")).when(pl.col("level_c") > 0).then(pl.lit("behind"))
                      .otherwise(pl.lit("improving")).alias("level"),

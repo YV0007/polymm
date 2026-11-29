@@ -38,7 +38,7 @@ def _split(df: pl.DataFrame, cols: dict[str, type]) -> dict[str, dict[str, np.nd
 def prepare(S: dict, date: str) -> Prepared:
     seg = S["segments"]
     yes = seg["yes"].unique().to_list()
-    # Why a stable sort by (yes, t): the level stream is stored by (level, t); the engine needs one
+    # A stable sort by (yes, t): the level stream is stored by (level, t); the engine needs one
     # time-ordered stream per token, and updates sharing a timestamp keep their original order
     el = S["levels"].filter(pl.col("yes").is_in(yes)).sort("yes", "t", maintain_order=True)
     tr = S["trades"].filter(pl.col("yes").is_in(yes)).sort("yes", "t", maintain_order=True)
@@ -124,7 +124,7 @@ def run_day(P: Prepared, rung: int, prm: np.ndarray, model: str = "matched", lat
                                    "filled": g_fill, "end": g_end, "typ": g_typ}).with_columns(**{c: pl.lit(v) for c, v in base.items()}))
         Sx.append(base | {"t0": r["t0"], "t1": r["t1"], "t_start_s": r["t_start_s"], "t_end_s": r["t_end_s"], "outcome": r["outcome"],
                           "q0": q0, "q_end": q, "q_peak": q_peak, "decisions": n_dec, "rejected": n_rej, "orders": n_ord,
-                          # Why count missing order-log rows too: every strategy order ends exactly once
+                          # Missing order-log rows are counted too: every strategy order ends exactly once
                           # (filled / cancelled / rejected / segment end); fewer log rows = truncation
                           "overflow": ovf + (max(0, n_ord - len(g_id)) if rung >= 0 else 0)})
     fills = pl.concat(F) if F else pl.DataFrame()

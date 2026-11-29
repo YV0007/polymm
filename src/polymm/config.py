@@ -1,6 +1,6 @@
 """Typed configuration loaded from config.yaml.
 
-Why pydantic: a typo in the yaml ("flush_interval" vs "flush_interval_s") fails at
+A typo in the yaml ("flush_interval" vs "flush_interval_s") fails with pydantic at
 startup with a clear message instead of silently using a default at 3 am.
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ class RecorderSettings(BaseModel):
     unsubscribe_grace_s: float = 600
     health_interval_s: float = 10
     custom_feature_enabled: bool = True
-    # Why (D-022): one WS connection per market family. Polymarket cuts a connection
+    # One WS connection per market family (D-022). Polymarket cuts a connection
     # whose server-side send buffer fills ("slow consumer"); smaller per-connection
     # flow fills it less often, and a cut on one family leaves the others streaming.
     ws_shard_by_family: bool = True
@@ -59,7 +59,7 @@ class Family(BaseModel):
     timezone: str = "America/New_York"
     lookahead_days: int = 2
     event_slug: str | None = None
-    # Why a switch and not deleting the rule (D-041): a paused family keeps its rule, its
+    # A switch rather than deleting the rule (D-041): a paused family keeps its rule, its
     # parsers and its history; set it back to true and the next universe refresh resolves it
     # again. Paused families get no Gamma lookups, no WS connection and no rows.
     enabled: bool = True
@@ -68,12 +68,12 @@ class Family(BaseModel):
 class Spot(BaseModel):
     """Binance spot feed recorded alongside Polymarket (the price that drives the BTC markets).
 
-    Why in the same process: one clock on one box stamps both feeds, which is what
+    Recorded in the same process: one clock on one box stamps both feeds, which is what
     makes "Binance moved at t, Polymarket followed at t+δ" measurable.
     """
 
     enabled: bool = True
-    # Why this host: Binance's market-data-only endpoint (no account, no key); the
+    # This host is Binance's market-data-only endpoint (no account, no key); the
     # trading endpoint stream.binance.com carries the same public streams.
     ws: str = "wss://data-stream.binance.vision"
     symbols: list[str] = ["BTCUSDT"]
@@ -90,7 +90,7 @@ class Config(BaseModel):
 
     @model_validator(mode="after")
     def _one_family_on(self) -> "Config":
-        # Why: with every family paused the recorder would open no market connection and
+        # With every family paused the recorder would open no market connection and
         # write nothing but Binance; that is a config mistake, not a mode
         if not any(f.enabled for f in self.families):
             raise ValueError("every family is paused (enabled: false); keep at least one on")
@@ -101,7 +101,7 @@ class Config(BaseModel):
         """The families that are recorded now; paused ones (enabled: false) are skipped."""
         return [f for f in self.families if f.enabled]
 
-    # Why: resolve relative paths against the config file's directory, so
+    # Resolve relative paths against the config file's directory, so
     # `polymm record` works from any cwd and from launchd/systemd.
     root: Path = Path(".")
 

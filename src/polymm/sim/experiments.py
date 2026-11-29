@@ -37,7 +37,7 @@ def _grid(rung: int, **axes) -> list[dict]:
     return [{"rung": rung, **dict(zip(keys, v))} for v in itertools.product(*axes.values())]
 
 
-# Why these grids: each rung varies only what it adds, on a coarse grid around the values the
+# These grids: each rung varies only what it adds, on a coarse grid around the values the
 # earlier stages point to (h: 0.5–3 ¢ covers 1-tick to 6-tick quotes; jump thresholds 0.5–2 ¢ in
 # 0.5 s bracket the fair-tick moves, p99 0.16 ¢ per tick). γ is set by the skew it produces: the
 # median σ_p²·(T − t) on BTC 15m is 0.033 (p90 0.18), so γ = 0.001 / 0.003 / 0.01 lean the quotes

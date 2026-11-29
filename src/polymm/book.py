@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 def flip_price(p: float) -> float:
     """The sibling token's price for the same order: YES at p is NO at 1 - p.
 
-    Why round: 1 - 0.57 == 0.43000000000000005 in binary floats. Rounding to 9
+    Rounding is needed: 1 - 0.57 == 0.43000000000000005 in binary floats. Rounding to 9
     decimals lands on exactly the float that parsing "0.43" gives, so mirrored
     prices compare equal to (and can share dict keys with) parsed ones.
     """
@@ -44,11 +44,11 @@ class BookState:
     snapshots_applied: int = 0
     deltas_applied: int = 0
     tob_mismatches: int = 0
-    # Why a hash history: the REST poller's answer may predate deltas we have
+    # A hash history: the REST poller's answer may predate deltas we have
     # already applied; "is the REST hash one we saw recently" tolerates that race.
     recent_hashes: deque[str] = field(default_factory=lambda: deque(maxlen=2000))
 
-    # Why dict keyed by float price: with <= ~100 levels per side, max()/min()
+    # A dict keyed by float price: with <= ~100 levels per side, max()/min()
     # over the keys is microseconds; a sorted container buys nothing here.
 
     def apply_snapshot(
@@ -62,7 +62,7 @@ class BookState:
         self.snapshots_applied += 1
 
     def apply_delta(self, side: str, price: float, size: float, hash_: str, ts_exch_ms: int) -> None:
-        # Why: `size` is the new TOTAL at the level, not an increment. size == 0
+        # `size` is the new TOTAL at the level, not an increment. size == 0
         # means the level disappeared. (Confirmed against live snapshots, step 3.)
         book = self.bids if side == "BUY" else self.asks
         if size > 0:

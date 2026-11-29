@@ -1,6 +1,6 @@
 # The gap feature: my reasoning, checked (2026-11-21)
 
-*Yehor's own chain of logic for the Binance → Polymarket feature, confirmed with three sharpenings. Full picture:
+*The chain of logic for the Binance → Polymarket feature, confirmed with three sharpenings. Full picture:
 `research/fv_gap_synthesis.md`.*
 
 ## The chain, as I reasoned it

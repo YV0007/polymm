@@ -6,7 +6,7 @@ Sources (public, no key; checked 2026-11-10):
     CLOB  GET /sampling-markets          the same markets with question, tokens, tags, end date,
                                           neg_risk, taker delay (seconds_delay)
     CLOB  GET /fee-rate?token_id=…        base_fee > 0 iff fees are on (spot check)
-Why not /rewards/markets/multi: it lists every market ever created (100k+ rows, most with an empty
+Not /rewards/markets/multi: it lists every market ever created (100k+ rows, most with an empty
 pool) and paging it takes over ten minutes; the two endpoints above return the ~11k live ones in
 seconds.
 
@@ -27,7 +27,7 @@ import polars as pl
 from .rules import FEES
 
 CLOB = "https://clob.polymarket.com"
-# Why a plain browser-like agent: the default Python agent is refused (HTTP 403); this names no person.
+# A plain browser-like agent: the default Python agent is refused (HTTP 403); this names no person.
 UA = {"User-Agent": "Mozilla/5.0 (polymm research)", "Content-Type": "application/json"}
 
 
@@ -54,7 +54,7 @@ def _all_pages(path: str, cap: int = 400) -> list[dict]:
     return rows
 
 
-# Tag → fee category. Why ordered: a market carries many tags ("Economy", "Trump", "Fed"); the
+# Tag → fee category. Ordered: a market carries many tags ("Economy", "Trump", "Fed"); the
 # first matching rule wins, most specific first, so a Fed decision is Economics, not Politics.
 SECTOR_RULES: list[tuple[str, tuple[str, ...]]] = [
     ("Sports", ("sports", "nfl", "nba", "nhl", "mlb", "soccer", "football", "tennis", "golf", "ufc", "mma", "boxing", "f1",
@@ -106,7 +106,7 @@ def fetch_live() -> pl.DataFrame:
             "accepting_orders": bool(m.get("accepting_orders", True)), "taker_base_fee": float(m.get("taker_base_fee") or 0),
         })
     df = pl.DataFrame(rows, schema_overrides={"tags": pl.List(pl.String)}, infer_schema_length=None)
-    # Why fees from the market's own taker_base_fee: tags put some fee-charging markets in
+    # Fees from the market's own taker_base_fee: tags put some fee-charging markets in
     # "Geopolitics" (fee-free as a category) and some fee-free ones elsewhere (audit finding 4).
     # The market says WHETHER it charges; the sector only picks the rate (a charging market tagged
     # Geopolitics gets the Politics rate, the category it overlaps with).

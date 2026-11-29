@@ -50,7 +50,7 @@ VENUES = ["bn_perp", "bn_spot", "okx", "bybit", "cb", "hl"]
 BASE = "bn_perp"
 OTHERS = [v for v in VENUES if v != BASE]
 BP = 1e4
-# Why these eight hours for HY: two days × {Asian active, European morning / quiet, US open, late US},
+# These eight hours for HY: two days × {Asian active, European morning / quiet, US open, late US},
 # chosen from the S0 σ-by-hour table so busy and quiet hours are both represented
 HY_HOURS = ["2026-11-14T02", "2026-11-14T11", "2026-11-14T15", "2026-11-14T22", "2026-11-15T02", "2026-11-15T09", "2026-11-15T14", "2026-11-15T22"]
 THETAS_MS = np.arange(-1500, 1501, 10)  # venue pairs: ±1.5 s at 10 ms
@@ -96,7 +96,7 @@ def hy_curve(tx: np.ndarray, x: np.ndarray, ty: np.ndarray, y: np.ndarray, theta
 
 
 def _changes(t: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Last value per stamp, then only the stamps where the value changes. Why: an unchanged quote
+    """Last value per stamp, then only the stamps where the value changes. An unchanged quote
     adds a zero increment to U(θ) and only costs time; dropping it leaves every sum identical."""
     o = np.argsort(t, kind="stable")
     t, v = t[o], v[o]
@@ -153,7 +153,7 @@ def _rv_grid(t: np.ndarray, v: np.ndarray, a: int, b: int, step: int = NS) -> fl
 def hy_pair(tx, x, ty, y, intervals, thetas_ms, min_n: int = 100) -> np.ndarray:
     """ρ(θ) pooled over clean intervals: U and both normalisers are sums, so they add up.
 
-    Why the normaliser is the 1 s realized variance, not the tick one: at 100 ms the perp's returns are
+    The normaliser is the 1 s realized variance, not the tick one: at 100 ms the perp's returns are
     positively autocorrelated (S0 signature plot, variance ratio 0.64), so tick-level RV understates the
     true variance and ρ came out at 1.36 for Bybit. Sampled at 1 s the RV is close to the integrated
     variance. The scale does not move θ* (argmax is invariant to a constant); it makes ρ comparable."""
@@ -171,7 +171,7 @@ def hy_pair(tx, x, ty, y, intervals, thetas_ms, min_n: int = 100) -> np.ndarray:
 
 
 def pm_intervals(ts: np.ndarray, base_iv: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """Each 15-minute window (minus its edges) is its own interval. Why: the Up token of the next
+    """Each 15-minute window (minus its edges) is its own interval. The Up token of the next
     window is another instrument; an increment across the roll is a jump of tens of cents that has
     nothing to do with BTC."""
     if not len(ts):
@@ -193,7 +193,7 @@ def hy_summary(thetas_ms: np.ndarray, rho: np.ndarray) -> dict:
     if not np.isfinite(rho).any():
         return {"theta_ms": None, "rho_max": None, "rho_0": None, "llr": None}
     k = int(np.nanargmax(rho))
-    w = min(-thetas_ms.min(), thetas_ms.max())  # Why symmetric: the Polymarket curve runs −1.5..+5 s
+    w = min(-thetas_ms.min(), thetas_ms.max())  # symmetric because the Polymarket curve runs −1.5..+5 s
     pos, neg = (rho[(thetas_ms > 0) & (thetas_ms <= w)] ** 2).sum(), (rho[(thetas_ms < 0) & (thetas_ms >= -w)] ** 2).sum()
     return {"theta_ms": int(thetas_ms[k]), "rho_max": round(float(rho[k]), 4), "rho_0": round(float(rho[thetas_ms == 0][0]), 4),
             "llr": round(float(pos / neg), 3) if neg > 0 else None}
@@ -242,7 +242,7 @@ def day_series(root: Path, ws: pl.DataFrame, day: str) -> tuple[np.ndarray, dict
     mid = np.where((ask > bid) & (bid > 0), (bid + ask) / 2 * 100, np.nan)
     edge = (tv - win < PM_EDGE_S[0] * NS) | (win + 900 * NS - tv < PM_EDGE_S[1] * NS)
     pm = series_on_venue_clock(tv, mid, ~edge, bins, max_fill=6000)
-    # Why also mask by bin time: a quote standing into the last minute is still "in the edge"
+    # Also masked by bin time: a quote standing into the last minute is still "in the edge"
     bw = (bins // NS - (bins // NS) % 900) * NS  # the 15-minute window a bin belongs to (windows start on the quarter hour)
     pm[(bins - bw < PM_EDGE_S[0] * NS) | (bw + 900 * NS - bins < PM_EDGE_S[1] * NS)] = np.nan
     out["pm"] = pm
@@ -250,7 +250,7 @@ def day_series(root: Path, ws: pl.DataFrame, day: str) -> tuple[np.ndarray, dict
 
 
 def vecm_moments(P: np.ndarray, K: int) -> dict | None:
-    """Sufficient statistics of the VECM OLS on one block (bp units): X'X, X'Y, Y'Y, n. Why moments:
+    """Sufficient statistics of the VECM OLS on one block (bp units): X'X, X'Y, Y'Y, n. Moments so that
     hours pool into regimes and days by adding them, and the fit is a 60×60 solve."""
     T, n = P.shape
     fin = np.isfinite(P).all(1)
@@ -407,8 +407,8 @@ def tick_grid(t: np.ndarray, v: np.ndarray, bins: np.ndarray, max_age: int) -> n
 
 def vecm_fine(root: Path, ws: pl.DataFrame, hours: list[str], step_ms: int = 20, K: int = 25) -> tuple[pl.DataFrame, dict]:
     """Information shares on a `step_ms` venue-time grid built straight from ticks.
-    Why: at 100 ms the perp, OKX and Bybit innovations are 0.8 correlated (they move inside the same bin),
-    which is what makes the Hasbrouck bounds wide; a finer clock orders more of those moves. Why 20 ms and
+    At 100 ms the perp, OKX and Bybit innovations are 0.8 correlated (they move inside the same bin),
+    which is what makes the Hasbrouck bounds wide; a finer clock orders more of those moves. 20 ms and
     not 1 ms: venue clocks agree to ±10 ms (and Bybit's ticker is a 100 ms snapshot), so below ~20 ms
     the 'order' would be clock noise. K = 25 lags = 500 ms covers Coinbase's ~100 ms lag."""
     step = step_ms * 1_000_000
@@ -642,7 +642,7 @@ def plot_response(agg: pl.DataFrame, out: Path) -> None:
             ax.axhline(1, color="grey", lw=0.5, ls=":")
             ax.axvline(0, color="grey", lw=0.5)
             ax.set_xlim(-PRE * 100, POST * 100)
-            ax.set_xticks([-1000, 0, 1000, 2000, 3000, 4000])  # Why: the 5000 label collides with the next panel's −1000
+            ax.set_xticks([-1000, 0, 1000, 2000, 3000, 4000])  # The 5000 label collides with the next panel's −1000
             ax.set_title(f"{'perp → ' + LABEL[v] if row == 0 else LABEL[v] + ' → perp'}", fontsize=9)
             ax.set_xlabel("ms after the ≥ 1 bp move (venue clocks)")
             if i == 0:
@@ -702,7 +702,7 @@ def plot_pm_vs_btc(pmr: pl.DataFrame, stale_ms: float, out: Path, order_ms: floa
     """The ≥ 1 bp perp jump and the Polymarket mid on ONE axis, each as a share of its own 5 s move,
     with the window we could act in: from our order landing (our perp staleness + one-way order path,
     D-031) to the book's half-way point. Below: ¢ per bp still missing from the book.
-    Why one normalised axis and not two y-scales: bp and ¢ are different units, and a second axis would
+    One normalised axis and not two y-scales: bp and ¢ are different units, and a second axis would
     make the reader compare positions that mean nothing; shares of the final move compare directly."""
     import matplotlib
     matplotlib.use("Agg")
@@ -871,7 +871,7 @@ def run(root: Path, days: list[str], out: Path, hy_hours: list[str] | None = Non
         t80 = half_time_ms(hm, rm, 0.8)
         mv = m["mean"].to_numpy()
         # first horizon where the excess probability that the mid has changed reaches half its peak.
-        # Why the peak and not the 5 s value: at long h the mid has usually changed anyway (random moment
+        # The peak and not the 5 s value: at long h the mid has usually changed anyway (random moment
         # included), so the excess decays back towards 0 and its last value is not a 'full' reaction
         hm_m = m["h_ms"].to_numpy()
         peak = np.nanmax(mv[hm_m >= 0])

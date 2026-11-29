@@ -118,7 +118,7 @@ def run_rewards(cfg: RewardsConfig) -> dict:
                 Vd = net_value(S, C, pools, by=["date"])
                 Va = net_value(S, C, pools).with_columns(pl.lit("all").alias("date"))
                 V = pl.concat([Vd, Va], how="diagonal_relaxed").with_columns(pl.col("yes").replace_strict(names, default="").alias("question"))
-                # Why rank by yield and show the fill P&L beside it: the Fed fill P&L is 0 ± ~1 USD/day
+                # Ranked by yield with the fill P&L shown beside it: the Fed fill P&L is 0 ± ~1 USD/day
                 # per 200 shares (≈190 fills in 3 days); ranking on reward + its point estimate picks the
                 # luckiest noise and scales it to 20k shares (audit finding 3). Conservative = high-
                 # competition rewards + the worst cancel model's fill P&L − 1.96 SE.

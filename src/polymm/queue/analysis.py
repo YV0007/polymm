@@ -21,7 +21,7 @@ from ..markouts.engine import add_markouts
 from ..markouts.fills import NS
 from ..markouts.stats import grouped_mean, wide
 
-# Why `agg`: the table functions below run either on all rows at once (agg=grouped_mean, the
+# `agg`: the table functions below run either on all rows at once (agg=grouped_mean, the
 # default every caller outside polymm queue uses) or on one day / token batch at a time
 # (agg=cluster_sums), returning additive sums that pool.py merges across days (D-037).
 from .engine import MODELS
@@ -48,7 +48,7 @@ def add_features(R: pl.DataFrame, fair: pl.DataFrame | None) -> pl.DataFrame:
     return R.with_columns(
         (100 * pl.col("s") * (pl.col("p_fair") - pl.col("P"))).alias("h_dec"),
         _bucket("x0", X_EDGES, X_LABELS).alias("x0b"),
-        # Why q_touch for decisions: x0 is read on ARRIVAL (128 ms after the decision), so using it
+        # q_touch for decisions: x0 is read on ARRIVAL (128 ms after the decision), so using it
         # to decide would be lookahead; the touch size at the decision is what a quoter sees.
         _bucket("q_touch", X_EDGES, X_LABELS).alias("qtb"),
         # queue position actually taken: "0" = a price-improving order alone at a new best price
@@ -75,7 +75,7 @@ def probe_markouts(R: pl.DataFrame, tob: pl.DataFrame, fair: pl.DataFrame | None
         f = R.filter(pl.col(f"t_first_{m}") >= 0).select(
             "pid", "yes", "s", "P", "outcome", "t_end_s", "rebate_ps", "taker_fee_ps",
             pl.col(f"t_first_{m}").alias("t_recv"),
-            # Why the taker order's start: a sweep moves the mid before it reaches a deeper level;
+            # The taker order's start: a sweep moves the mid before it reaches a deeper level;
             # h must be read before the whole order arrived, as in stage 4 (audit finding 2c)
             (pl.min_horizontal(pl.col(f"t_first_{m}"), pl.when(pl.col(f"t_pre_{m}") >= 0).then(pl.col(f"t_pre_{m}")).otherwise(pl.col(f"t_first_{m}"))) - 1).alias("t_pre"),
             pl.col("t_hi").alias("t_last"))
@@ -100,7 +100,7 @@ def apply_policy(R: pl.DataFrame, policy: str, lc_ms: int = 128) -> pl.DataFrame
     alone    cancel when the rest of our side has moved through our price (book signal)
     stale    cancel at the first of `alone` and the fair value crossing our price
     The cancel lands lc_ms later; a fill before it lands still happens (the latency cost).
-    Why this is exact after the fact: until the cancel lands, the queue path is the same as the
+    This is exact after the fact: until the cancel lands, the queue path is the same as the
     passive probe's, so a fill counts iff the passive first fill came before the cancel landed."""
     if policy == "passive":
         return R.with_columns(pl.lit(-1, pl.Int64).alias("t_cancel"))
@@ -225,7 +225,7 @@ TOX_COLS = ["h", "M1", "M10", "M60", "a1", "a10", "a60", "wait_s", "through"]
 
 def toxicity(F: pl.DataFrame, by: list[str], agg=grouped_mean) -> pl.DataFrame:
     t = agg(F.with_columns(pl.col("through").cast(pl.Float64)), TOX_COLS, by, cluster=CL)
-    # Why long for sums: cluster sums are pooled first and pivoted to wide afterwards (pool.py)
+    # Long for sums: cluster sums are pooled first and pivoted to wide afterwards (pool.py)
     return wide(t, by) if agg is grouped_mean else t
 
 
@@ -246,7 +246,7 @@ def value(R: pl.DataFrame, by: list[str], models=MODELS, taus=(1, 60), rebate: b
             continue
         for k in taus:
             Mk = pl.col(f"M{k}_fair_{m}") + (pl.col("rebate_c") if rebate else 0)
-            # Why the full horizon must fit: dropping only filled probes without a markout (fills in
+            # The full horizon must fit: dropping only filled probes without a markout (fills in
             # the window's last seconds, plausibly the most toxic) while keeping unfilled ones
             # biases V up (audit finding 5). A placement counts only if any fill in its 60 s life
             # still has its τ markout inside the window.
@@ -354,7 +354,7 @@ def capacity_table(c: pl.DataFrame) -> pl.DataFrame:
 # ------------------------------------------------------------------------------------------------
 # walk-forward fill model: P(fill within 10 s) from what is known at the decision
 # ------------------------------------------------------------------------------------------------
-# Why no x0: it is read on arrival, 128 ms after the decision (audit finding 3); q_touch is known
+# No x0: it is read on arrival, 128 ms after the decision (audit finding 3); q_touch is known
 FILL_FEATS = ["is_touch", "is_behind", "spread_c", "imb_adv", "log_qt", "min_frac", "h_dec_c"]
 
 
@@ -396,7 +396,7 @@ def fill_model(R: pl.DataFrame, dates: list[str], m: str = "matched", T: int = 1
 
 def fill_rows(R: pl.DataFrame, m: str = "matched", T: int = 10, fam: str = "btc_15m") -> pl.DataFrame:
     """The fill model's training rows (passive, eligible BTC 15m grid probes) in their raw columns.
-    Why rows, not sums: the logistic fit needs them; they are ~8 narrow columns, a few % of a day."""
+    Rows, not sums: the logistic fit needs them; they are ~8 narrow columns, a few % of a day."""
     R = apply_policy(R, "passive")
     return (R.filter((pl.col("family") == fam) & (pl.col("design") == "grid") & _eligible(m, T))
             .with_columns(_filled_by(m, T).cast(pl.Float64).alias("y")).select(FILL_RAW))

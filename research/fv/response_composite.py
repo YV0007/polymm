@@ -3,15 +3,15 @@
     python research/fv/response_composite.py --days 2026-11-14:2026-11-24            # the run, ~1 min a day on the laptop
     python research/fv/response_composite.py --days 2026-11-14 --smoke               # shapes only, no curves printed
 
-Why reuse S1's event study and not the harness regression: the question is the SHAPE of the response in time (how much
+S1's event study is reused and not the harness regression: the question is the SHAPE of the response in time (how much
 by when), which the regression compresses into eight horizon slopes; the event study shows the whole path and the share
 of events where the book moved at all. Same definitions as research/s1 so the numbers are comparable.
 
-Why the receive clock: the composite is built on our receive bins (composite.py, D-070), and so is the harness; a venue
+The receive clock: the composite is built on our receive bins (composite.py, D-070), and so is the harness; a venue
 clock does not exist for a composite (three venues, three stamps). The perp is put on the same clock from the same
 cache, so perp vs composite is like-for-like; the offset to S1's venue-clock numbers is our feed latency difference.
 
-Why row-matched: the composite note (research/fv_composite.md) left open whether the composite flags the same jump rows
+Row-matched: the composite note (research/fv_composite.md) left open whether the composite flags the same jump rows
 as the perp. Here every perp ≥ thr bin is labelled by whether the composite also moved ≥ thr in that bin; the unmatched
 perp events are the venue-noise jumps, and the book's response to them is the direct test of "noise the book ignored".
 """
@@ -59,7 +59,7 @@ def pm_series(root: Path, tokens: pl.DataFrame, grid_t: np.ndarray) -> np.ndarra
     warm = D.warmup_mask(grid_t, pos, pm["conn"].to_numpy(), C.RECONNECT_WARMUP_S)
     ok = has & (pwin == win) & (bid > 0) & (ask < 1) & (bid < ask) & (age <= C.BOOK_MAX_AGE_S) & ~warm
     secs_in = (grid_t - win * NS) / NS
-    # Why mask the edges: the first 30 s of a window is the roll (the token changes), the last 60 s is the TWAP/expiry
+    # The edges are masked: the first 30 s of a window is the roll (the token changes), the last 60 s is the TWAP/expiry
     # regime that S1 and the harness both keep out of the body (PM_EDGE_S, EDGE_S)
     edge = (secs_in < PM_EDGE_S[0]) | (C.WINDOW_S - secs_in < PM_EDGE_S[1])
     return np.where(ok & ~edge, (bid + ask) / 2 * 100, np.nan)

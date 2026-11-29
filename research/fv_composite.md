@@ -7,7 +7,7 @@ tests had 8). Composite runs: `comp_eq` (equal weights, hash `d13e839382d7`), `c
 `comp_bnokx` (Binance + OKX only, precision, `c9934dda7316`). Comparison script `research/fv/composite_compare.py` →
 `research/fv/composite_{paired,betas,weights,implied_realised}.csv`. Code: `src/polymm/fv/composite.py`, `config.py`
 (`BTC_SOURCE = "composite"`, `_COMPOSITE`), `data.py` (`btc_bins` dispatch), `__main__.py` (`--composite-weights`,
-`--composite-venues`); tests `tests/test_fv_composite.py` (6). Nothing promoted, nothing committed (Yehor decides).
+`--composite-venues`); tests `tests/test_fv_composite.py` (6). Nothing promoted, nothing committed (promotion is a separate decision).
 
 ## What was built
 
@@ -125,11 +125,11 @@ venue drops out and mixes the venues' bases into the price; and to expect a nois
 
 ## Should the composite replace the perp as the harness source?
 
-**Promoted 2026-11-26 evening (D-071, Yehor's call; the re-anchor stays an open follow-up).** The verdict as written before the call: yes, with equal weights, after one small step: the slow re-anchor of reading 5 (the row-matched jump check of caveat 1
+**Promoted 2026-11-26 evening (D-071; the re-anchor stays an open follow-up).** The verdict as written before the call: yes, with equal weights, after one small step: the slow re-anchor of reading 5 (the row-matched jump check of caveat 1
 is done: the composite is better on jumps too, −1.2 % at 0.25 s, −2.7 % at 1 s). With the switch, fix `--jump-ref composite`
 for every later run, so the jump block is the same rows whatever the source. The gain is consistent (9/9 days at both quote horizons), of the predicted size, and widens the margin over the
 benchmark that decides acceptance; what it costs is a third contract hash and the two extra feeds in the pipeline. Timing is
-Yehor's call: a clean point between batches.
+Decision: a clean point between batches.
 
 ## Limits
 

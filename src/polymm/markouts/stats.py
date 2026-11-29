@@ -1,13 +1,13 @@
 """Means with cluster-robust standard errors, the one ruler every markout table uses.
 
-Why clustered: fills are not independent. One BTC path drives every fill in a 15-minute window,
+Clustered: fills are not independent. One BTC path drives every fill in a 15-minute window,
 and one taker order can print several fills at once. Treating 65k fills as 65k independent
 draws would make SEs ~10x too small. A cluster = one 15m window (btc_15m) or one market-hour
 (ladder, Fed), the same unit as the fair-value scores (D-023).
 
     mean = Σ w x / Σ w,   SE² = G/(G−1) · Σ_c (Σ_{i∈c} w_i (x_i − mean))² / (Σ w)²   (CR0 with small-G factor)
 
-Why the analytic formula, not a bootstrap: identical to first order for G ≳ 30 clusters, and
+The analytic formula, not a bootstrap: identical to first order for G ≳ 30 clusters, and
 fast enough to run inside every slice of every table.
 """
 from __future__ import annotations
@@ -48,7 +48,7 @@ def cluster_sums(df: pl.DataFrame, cols: list[str], by: list[str], weight: str |
     """The sufficient statistics of `grouped_mean`, one row per (group, col, cluster):
     n rows, W = Σ w, S = Σ w x. Long table: by…, col, _cl, n, W, S.
 
-    Why this exists: mean and clustered SE need nothing else. Within a cluster c,
+    This exists because mean and clustered SE need nothing else. Within a cluster c,
         Σ_{i∈c} w_i (x_i − mean) = S_c − W_c · mean,
     so SE² = G/(G−1) · Σ_c (S_c − W_c·mean)² / W². Sums over DISJOINT row sets (days, token
     batches) therefore merge by adding them per (group, cluster) — also when one cluster (a Fed
@@ -61,7 +61,7 @@ def cluster_sums(df: pl.DataFrame, cols: list[str], by: list[str], weight: str |
         df = df.with_columns(pl.lit(1).alias("_all"))
     for c in cols:
         d = df.filter(pl.col(c).is_not_null() & pl.col(c).is_finite()).select(*key, pl.col(cluster).alias("_cl"), pl.col(c).alias("x"), w.alias("w"))
-        # Why drop rows with a null key: grouped_mean's inner joins drop such groups, so the
+        # Rows with a null key are dropped: grouped_mean's inner joins drop such groups, so the
         # pooled tables must not contain them either
         d = d.drop_nulls(key)
         if not d.height:
@@ -90,7 +90,7 @@ def pooled_mean(s: pl.DataFrame) -> pl.DataFrame:
     c = merge_sums(s)  # one row per (group, cluster), clusters merged across row sets
     g = (c.group_by(keys).agg(pl.col("n").sum(), pl.col("W").sum(), pl.col("S").sum(), pl.len().alias("n_clusters"))
          .with_columns((pl.col("S") / pl.col("W")).alias("mean")))
-    # Why nulls_equal: callers add literal null keys (latency's model / T / tau)
+    # nulls_equal: callers add literal null keys (latency's model / T / tau)
     e = (c.join(g.select(*keys, "mean"), on=keys, how="inner", nulls_equal=True)
          .group_by(keys).agg(((pl.col("S") - pl.col("W") * pl.col("mean")) ** 2).sum().alias("SS")))
     g = g.join(e, on=keys, how="inner", nulls_equal=True).with_columns(

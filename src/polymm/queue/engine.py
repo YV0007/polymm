@@ -217,7 +217,7 @@ def run_probes(p_lvl, p_grp, p_book, p_s, p_pk, p_tarr, p_tmax,
 # ------------------------------------------------------------------------------------------------
 GRID_S = 2           # base grid: every 2 s, our latency
 SWEEP_S = 10         # latency sweep: every 10 s
-# Why 128 ms: a pessimistic stand-in for the ORDER PATH (decision → our order resting in the book).
+# 128 ms: a pessimistic stand-in for the ORDER PATH (decision → our order resting in the book).
 # It is the Binance feed's median lag, not Polymarket's (that is ~11 ms) — D-031. The replay runs
 # on our receive clock, which already contains our feed lag, so only the order path is added
 # here; measured VPS → CLOB round trip is ~46–52 ms (p50), ~25 ms one way + unknown venue time.
@@ -255,10 +255,10 @@ def _openings(tob: pl.DataFrame, windows: pl.DataFrame, idx: pl.DataFrame) -> pl
 def make_probes(tob: pl.DataFrame, windows: pl.DataFrame, idx: pl.DataFrame, full: tuple[str, ...] = ("btc_15m",)) -> pl.DataFrame:
     """Every probe of one day. Families in `full`: grid (2 s, 128 ms), latency sweep (10 s), spread
     openings. Others (descriptive only): grid every 10 s at 128 ms.
-    Why: the ladder and Fed were 70 % of all probes on 11-08 but cannot support a verdict
+    The ladder and Fed were 70 % of all probes on 11-08 but cannot support a verdict
     (stage 4: too few fills); a coarser grid keeps three days inside 8 GB of memory."""
     fam = pl.col("family").is_in(list(full))
-    # Why live window only for BTC 15m: its markets are listed up to ~30 min before their window
+    # Live window only for BTC 15m: its markets are listed up to ~30 min before their window
     # and sit flat at 0.50 with no fair value (no strike yet); 70 % of the first run's grid fell
     # there and diluted every number (audit 2026-11-09, finding 1).
     live = ~(pl.col("family") == "btc_15m") | (pl.col("t_dec") >= pl.col("t_start_s") * NS)

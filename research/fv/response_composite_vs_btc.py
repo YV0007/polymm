@@ -1,9 +1,9 @@
 """The S1 'BTC vs the book' figure (research/s1/pm_vs_btc.png) redrawn on the composite, from the
 hour rows of research/fv/response_composite.py. Run: .venv/bin/python research/fv/response_composite_vs_btc.py
 
-Why a separate script: the hour rows already hold both curves (the base's own move `base_own` and the
+A separate script: the hour rows already hold both curves (the base's own move `base_own` and the
 book's `resp_cents_per_bp`), so the figure is a 1-second read of a CSV, not a re-run of the 12 s event study.
-Why the clock markers differ from S1: S1 was on venue stamps, so 'we see the jump' sat at our perp
+The clock markers differ from S1: S1 was on venue stamps, so 'we see the jump' sat at our perp
 staleness (134 ms). Here h = 0 is the end of the 100 ms bin in which WE received the jump, so 'we see it'
 is 0 and only the one-way order path (D-031, ~25 ms) separates seeing from landing.
 """

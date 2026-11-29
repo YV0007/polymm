@@ -1,6 +1,6 @@
 """What the feeds recorder connects to (D-042): one spec per connection.
 
-Why specs and not classes per venue: every public market-data WebSocket is the same loop
+Specs and not classes per venue: every public market-data WebSocket is the same loop
 (connect, send a few subscribe frames, answer pings, stamp and store every frame). What
 differs is data, not behaviour: the URL, the subscribe frames, the ping convention, the
 pong text to drop and, for Polymarket's PolyBolt, an auth frame built from a secrets file.
@@ -63,7 +63,7 @@ class FeedSpec:
     keep_prefix_field: str | None = None  # see `keep`
     polls: list[RestPoll] = field(default_factory=list)
     max_size: int = 16 * 2**20
-    # Why an idle limit: a socket can stay open and answer pings while the server has silently
+    # An idle limit: a socket can stay open and answer pings while the server has silently
     # dropped our subscription. RTDS did exactly that on the first night (2026-11-13/14): each
     # connection streamed 2–77 min, then nothing for 60–90 min until the server closed it;
     # 482 of the first 720 minutes were lost. Every feed here sends at least ~1 frame/s when
@@ -74,7 +74,7 @@ class FeedSpec:
         if raw in self.drop:
             return False
         if self.keep_prefix_field and '"activity"' in raw:
-            # Why parse here, on the hot path: the activity topic is every trade on every
+            # Parsed here, on the hot path: the activity topic is every trade on every
             # Polymarket market (~35/s); BTC 15m is ~1 % of it and the rest is not ours.
             try:
                 v = orjson.loads(raw).get("payload", {}).get(self.keep_prefix_field, "")
@@ -98,11 +98,11 @@ BINANCE_F = "wss://fstream.binance.com"
 BINANCE_S = "wss://data-stream.binance.vision"
 POLY_SECRETS = "~/.config/polymm/polybolt.env"
 
-# Why these streams: docs/DATA_PLAN.md §6 (sizes measured 2026-11-13). One connection per
+# These streams: docs/DATA_PLAN.md §6 (sizes measured 2026-11-13). One connection per
 # venue where the venue allows it; Binance futures splits its streams over two paths since
 # 2026-03 (public: book; market: trades, mark price, liquidations), so it is two connections.
 FEEDS: dict[str, FeedSpec] = {
-    # Why best bid/ask on its own connection: measured 2026-11-13 on one shared connection the
+    # Best bid/ask on its own connection: measured 2026-11-13 on one shared connection the
     # bookTicker (~1,300 msg/s in a busy minute) arrived 630 ms late at the median while trades on
     # another connection arrived in 128 ms; the depth batches queue behind it. The stamp on the
     # fastest stream is the one lead–lag depends on, so it shares a socket with nothing.
@@ -124,7 +124,7 @@ FEEDS: dict[str, FeedSpec] = {
     "coinbase": FeedSpec(
         name="coinbase",
         url="wss://ws-feed.exchange.coinbase.com",
-        # Why heartbeat: it carries the sequence number and last trade id once a second, so
+        # Heartbeat: it carries the sequence number and last trade id once a second, so
         # the daily checks can see dropped messages (the docs say `matches`/ticker can drop).
         subscribe=[_j({"type": "subscribe", "channels": [
             {"name": "ticker", "product_ids": ["BTC-USD", "USDT-USD"]},
@@ -141,7 +141,7 @@ FEEDS: dict[str, FeedSpec] = {
             {"channel": "funding-rate", "instId": "BTC-USDT-SWAP"}]})],
         ping=("ping", 20), drop=("pong",),
     ),
-    # Why orderbook.1 beside orderbook.50 (2026-11-26): the grid read Bybit's top from the 100 ms ticker, which made
+    # orderbook.1 beside orderbook.50 (2026-11-26): the grid read Bybit's top from the 100 ms ticker, which made
     # Bybit look late on a fine clock; the level-1 book is pushed at 10 ms (docs: "Level 1 data, push frequency: 10ms";
     # level 50 is 20 ms) and on linear it is snapshot-only (every frame is the full top: `b`, `a` one level each,
     # `u`, `seq`, `cts`; re-sent with the same `u` after 3 s without a change). Same connection: Bybit sets no args
@@ -164,7 +164,7 @@ FEEDS: dict[str, FeedSpec] = {
         url="wss://www.deribit.com/ws/api/v2",
         subscribe=[_j({"jsonrpc": "2.0", "id": 1, "method": "public/subscribe", "params": {"channels": [
             "deribit_volatility_index.btc_usd", "markprice.options.btc_usd", "trades.option.BTC.100ms"]}})],
-        # Why public/test: Deribit closes idle connections; a cheap request every 30 s keeps it open
+        # public/test: Deribit closes idle connections; a cheap request every 30 s keeps it open
         ping=(_j({"jsonrpc": "2.0", "id": 9, "method": "public/test"}), 30),
         polls=[RestPoll("option_summary", "https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option", 60)],
     ),
@@ -177,7 +177,7 @@ FEEDS: dict[str, FeedSpec] = {
             {"channel": "price.crypto", "filter": {"symbol": "btcusd"}},
             {"channel": "price.crypto.twap", "filter": {"symbol": "btcusd", "window_seconds": 60}}]})],
     ),
-    # Why a second PolyBolt connection: price updates do not name their provider, so Pyth
+    # A second PolyBolt connection: price updates do not name their provider, so Pyth
     # gets its own connection and the raw stream itself says which source a value is.
     "polybolt_pyth": FeedSpec(
         name="polybolt_pyth",

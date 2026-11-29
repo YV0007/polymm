@@ -14,13 +14,13 @@
 #   ops/burst.sh status                           what is running, for how long, estimated cost
 #   ops/burst.sh job '<command>' [prefix...]      up → fetch → run → pull → down, one shot
 #
-# Why a separate Hetzner project and token: the token lives on the laptop (~/.config/polymm/
+# A separate Hetzner project and token: the token lives on the laptop (~/.config/polymm/
 # hcloud.env) and, for the TTL guard, on the burst server itself; a token that can only touch
 # the burst project can never delete the recorder VPS or the bucket.
-# Why a TTL: a powered-off cloud server is still billed; the only way to stop paying is delete.
+# A TTL: a powered-off cloud server is still billed; the only way to stop paying is delete.
 # cloud-init installs a timer that deletes the server through the API after --ttl hours even
 # if the laptop is asleep or `down` was forgotten. Default 8 h ≈ €3.
-# Why ccx43 (16 dedicated vCPU, 64 GB, 360 GB NVMe, fsn1 = the bucket's region): the daily
+# ccx43 (16 dedicated vCPU, 64 GB, 360 GB NVMe, fsn1 = the bucket's region): the daily
 # refresh peaks at 7 GB and a day of perp best-bid/ask is 3 GB in memory; 64 GB holds a week
 # of it. €0.38/h (verified 2026-11-13). The weekly refresh runs here (ops/weekly_refresh.sh, D-063).
 set -euo pipefail
@@ -28,7 +28,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ENV=~/.config/polymm/hcloud.env
 NAME=${BURST_NAME:-polymm-burst}
 PRICE_PER_H=0.38
-[[ -f $ENV ]] || { echo "missing $ENV (HCLOUD_TOKEN=... from the Hetzner console, project polymm-burst)"; exit 1 }
+[[ -f $ENV ]] || { echo "missing $ENV (HCLOUD_TOKEN=... from the Hetzner console, project polymm-burst)"; exit 1; }
 export HCLOUD_TOKEN=$(grep ^HCLOUD_TOKEN= $ENV | cut -d= -f2-)
 cmd=${1:-status}; shift || true
 
@@ -56,7 +56,7 @@ write_files:
     permissions: "0755"
     content: |
       #!/bin/bash
-      # Why: a forgotten burst server costs €9/day; this deletes it after the TTL, whatever the laptop does
+      # A forgotten burst server costs €9/day; this deletes it after the TTL, whatever the laptop does
       TOKEN=\$(grep ^HCLOUD_TOKEN= /root/.config/polymm/hcloud.env | cut -d= -f2-)
       ID=\$(curl -s http://169.254.169.254/hetzner/v1/metadata/instance-id)
       curl -s -X DELETE -H "Authorization: Bearer \$TOKEN" https://api.hetzner.cloud/v1/servers/\$ID
@@ -86,7 +86,7 @@ EOF
     date -u +%FT%TZ > ~/.config/polymm/burst.started
     echo "waiting for cloud-init…"
     for i in {1..60}; do ssh_ 'test -f /root/.bootstrapped' 2>/dev/null && break; sleep 5; done
-    ssh_ 'test -f /root/.bootstrapped' || { echo "bootstrap did not finish; check: ops/burst.sh run \"cloud-init status --long\""; exit 1 }
+    ssh_ 'test -f /root/.bootstrapped' || { echo "bootstrap did not finish; check: ops/burst.sh run \"cloud-init status --long\""; exit 1; }
     # code: committed tree only, same rule as deploy.sh (D-042); secrets: s3.env only
     STAGE=$(mktemp -d)
     git -C "$ROOT" archive HEAD | tar -x -C "$STAGE"
@@ -99,8 +99,8 @@ EOF
     echo "$NAME ready at $(ip): $(ssh_ 'echo "$(nproc) vCPU, $(free -g | awk "NR==2{print \$2}") GB"'), deletes itself in ${TTL}h; ops/burst.sh down when finished"
     ;;
   push)
-    # Why: `up` ships the committed tree (the deploy.sh rule, D-042), but a research run usually tests code that is
-    # not committed yet (Yehor commits after review). Code only, no data, no reports; DEPLOYED_COMMIT says it is dirty.
+    # `up` ships the committed tree (the deploy.sh rule, D-042), but a research run usually tests code that is
+    # not committed yet (commits follow review). Code only, no data, no reports; DEPLOYED_COMMIT says it is dirty.
     for d in src tests ops; do
       rsync -az --delete --exclude '__pycache__' -e "ssh -i ~/.ssh/id_ed25519_hetzner -o StrictHostKeyChecking=accept-new" "$ROOT/$d/" "root@$(ip):/root/polymm/$d/"
     done
@@ -109,7 +109,7 @@ EOF
     ssh_ 'cd /root/polymm && ~/.local/bin/uv sync --frozen -q && echo "pushed working tree; $(cat DEPLOYED_COMMIT)"'
     ;;
   fetch)
-    [[ $# -gt 0 ]] || { echo "usage: ops/burst.sh fetch <prefix>..."; exit 1 }
+    [[ $# -gt 0 ]] || { echo "usage: ops/burst.sh fetch <prefix>..."; exit 1; }
     args=(); for p in "$@"; do args+=(--prefix "$p"); done
     ssh_ -t "cd /root/polymm && .venv/bin/polymm-feeds fetch ${args[*]} --root data"
     ;;
@@ -118,11 +118,11 @@ EOF
   q)     ssh_ "cd /root/polymm && $*" ;;
   log)   ssh_ "tail -n ${1:-30} -f /root/polymm/logs/bg.log" ;;
   pull)
-    # Why no replay/: the rebuilt books are ~1 GB a day and live in the bucket (D-063); the laptop
+    # No replay/: the rebuilt books are ~1 GB a day and live in the bucket (D-063); the laptop
     # gets the results it reads (fair.parquet, summaries, caches of a few MB) and the dashboard log.
     rsync -az --exclude 'replay/' -e "ssh -i ~/.ssh/id_ed25519_hetzner" "root@$(ip):/root/polymm/reports/" "$ROOT/reports/"
-    # Why only after a server-side dashboard build: `up` ships the committed dashboard_log, so pulling it back when the
-    # server did not rebuild it overwrites the laptop's uncommitted builds with the HEAD copy (happened 2026-11-25).
+    # Only after a server-side dashboard build: pulling dashboard_log back when the server did not rebuild it
+    # would overwrite the laptop's newer builds (happened 2026-11-25).
     if ssh_ 'test -n "$(find /root/polymm/dashboard_log -newer /root/polymm/DEPLOYED_COMMIT -type f 2>/dev/null)"'; then
       rsync -az -e "ssh -i ~/.ssh/id_ed25519_hetzner" "root@$(ip):/root/polymm/dashboard_log/" "$ROOT/dashboard_log/"
       echo "reports + dashboard_log pulled"
@@ -145,9 +145,9 @@ EOF
     fi
     ;;
   job)
-    [[ $# -gt 0 ]] || { echo "usage: ops/burst.sh job '<command>' [prefix...]"; exit 1 }
+    [[ $# -gt 0 ]] || { echo "usage: ops/burst.sh job '<command>' [prefix...]"; exit 1; }
     JOB=$1; shift
-    trap '"$0" down' EXIT   # Why: a failed job must not leave a €9/day server behind
+    trap '"$0" down' EXIT   # A failed job must not leave a €9/day server behind
     "$0" up
     [[ $# -gt 0 ]] && "$0" fetch "$@"
     "$0" run "$JOB"

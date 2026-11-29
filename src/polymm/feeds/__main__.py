@@ -12,7 +12,7 @@
   polymm-feeds upload  [--root data] [--layers ...] [--prune-days N] [--dry]
   polymm-feeds fetch   --prefix feeds/tables/binance_perp_bbo/dt=2026-11-20 [--prefix ...] [--root data] [--workers N]
   polymm-feeds calendar [--from D --to D]
-Why its own entry point: `polymm.cli` is the Polymarket recorder's; this pipeline deploys,
+Its own entry point: `polymm.cli` is the Polymarket recorder's; this pipeline deploys,
 restarts and fails on its own.
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ from datetime import date
 from pathlib import Path
 
 from ..config import load_config
-from .upload import FETCH_WORKERS  # Why here: the --workers help text needs the default when the parser is built
+from .upload import FETCH_WORKERS  # Imported here: the --workers help text needs the default when the parser is built
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -111,7 +111,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"{chk['seconds']} s")
         from .grid import build_day
 
-        # Why after the parse, in the same run: the grid reads the hour tables just written;
+        # After the parse, in the same run: the grid reads the hour tables just written;
         # a grid failure must not mark the parse failed (the tables are the valuable part)
         try:
             print(build_day(data, day))

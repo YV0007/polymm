@@ -1,6 +1,6 @@
 """Table schemas: one place that defines what every Parquet table looks like.
 
-Why explicit pyarrow schemas (not inferred): inference from a batch with all-null
+Explicit pyarrow schemas (not inferred): inference from a batch with all-null
 `best_bid` would produce a `null` typed column and later batches would not
 append to the same dataset cleanly. Fixed schemas make every file identical.
 

@@ -22,7 +22,7 @@ FILLS = "reports/takers/fills.parquet"
 FEATS = ["r_pre_750", "r_pre_1000", "r_pre_1500"]
 TARGET = "tM5"
 MIN_TRAIN = 3
-LAM_GRID = [0.0, 0.001, 0.01, 0.1, 1.0, 10.0]   # Why: in units of n (rows); lam=0 is OLS
+LAM_GRID = [0.0, 0.001, 0.01, 0.1, 1.0, 10.0]   # In units of n (rows); lam=0 is OLS
 
 
 def load() -> pl.DataFrame:
@@ -33,14 +33,14 @@ def load() -> pl.DataFrame:
 def day_stats(X: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
     """Sufficient statistics of one day: G = X'X, g = X'y, n.
 
-    Why: the fitting machine stores these per day; any union of days is a sum,
+    The fitting machine stores these per day; any union of days is a sum,
     and leave-one-day-out is a subtraction. We never refit on raw rows.
     """
     return X.T @ X, X.T @ y, len(y)
 
 
 def ridge_from_stats(G: np.ndarray, g: np.ndarray, n: int, lam: float) -> np.ndarray:
-    # Why: closed form (G + lam*n*I)^{-1} g. lam is per row, so the penalty scales with n
+    # Closed form (G + lam*n*I)^{-1} g. lam is per row, so the penalty scales with n
     # and the same lam means the same shrinkage on a 300-row and a 60k-row day.
     return np.linalg.solve(G + lam * n * np.eye(G.shape[0]), g)
 
@@ -68,7 +68,7 @@ def walk_forward(f: pl.DataFrame, per_day: int | None, seed: int = 0) -> list[di
     out = []
     for k in range(MIN_TRAIN, len(days)):
         tr_days, te_day = days[:k], days[k]
-        # Why: centre and scale with TRAINING statistics only; the test day never
+        # Centre and scale with TRAINING statistics only; the test day never
         # sees its own mean (L002: that would be a small leak).
         tr = f.filter(pl.col("date").is_in(tr_days))
         te = f.filter(pl.col("date") == te_day)
@@ -121,7 +121,7 @@ def main() -> None:
     C = np.corrcoef(Xs.T)
     print("   corr matrix:", np.round(C, 3).tolist())
     print("   corr with tM5:", [round(float(np.corrcoef(Xs[:, j], y)[0, 1]), 3) for j in range(3)])
-    # Why: a direction is a unit vector in weight space; the data's variance along it
+    # A direction is a unit vector in weight space; the data's variance along it
     # is v' Cov v. Signal = all three together; noise = one against another.
     cov = np.cov(Xs.T)
     for name, v in [("signal (1,1,1)", np.ones(3)), ("noise (1,0,-1)", np.array([1, 0, -1.])), ("noise (1,-2,1)", np.array([1, -2, 1.]))]:
@@ -145,7 +145,7 @@ def main() -> None:
     fit = lambda b: float(((y0 - X0 @ b) ** 2).sum())
     pen = lambda b: float(lam_abs * (b ** 2).sum())
     print(f"   start at the ridge solution b = {b0.round(2)}: fit = {fit(b0):.0f}, penalty = {pen(b0):.1f}")
-    # Why: the cost of a step v from b0 has a linear part (depends on where b0 is) and a
+    # The cost of a step v from b0 has a linear part (depends on where b0 is) and a
     # curvature part v'Gv for the fit, lam*n*|v|^2 for the penalty. The curvature is the
     # honest "price per unit step squared": the fit's depends on the direction, the penalty's does not.
     print("   step of length 1 along ...       fit charges  penalty charges | curvature: fit v'Gv  penalty lam*n | data variance along v")

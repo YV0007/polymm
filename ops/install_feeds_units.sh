@@ -7,7 +7,7 @@ cd /home/polymm/polymm
 for u in polymm-feeds.service polymm-feeds-upload.service polymm-feeds-upload.timer polymm-feeds-parse.service polymm-feeds-parse.timer; do
   cp "ops/$u" "/etc/systemd/system/$u"
 done
-# Why: same rule as polymm.service (D-022): no auto-restart by unattended-upgrades
+# Same rule as polymm.service (D-022): no auto-restart by unattended-upgrades
 cat > /etc/needrestart/conf.d/polymm-feeds.conf <<'NR'
 $nrconf{override_rc}{qr(^polymm-feeds\.service$)} = 0;
 NR

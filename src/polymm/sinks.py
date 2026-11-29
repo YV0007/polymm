@@ -3,7 +3,7 @@
 Both buffer in memory and flush in one call that the recorder runs in a worker
 thread, so the event loop never waits on compression or fsync.
 
-Why atomic rename: write to `name.tmp`, then `os.replace` to `name`. A crash
+Atomic rename: write to `name.tmp`, then `os.replace` to `name`. A crash
 mid-write leaves a `.tmp` (ignored by readers), never a corrupt Parquet file.
 
 Layout (decision 2):
@@ -66,7 +66,7 @@ class RawSink:
             self._open(dt, hour)
         payload = b"".join(lines)
         self._writer.write(payload)
-        # Why flush a block per write: the compressor otherwise holds ~128 KB of input before it
+        # A block is flushed per write: the compressor otherwise holds ~128 KB of input before it
         # reaches the file, which for a slow feed (PolyBolt Pyth, 1 msg/s) is the whole hour; a
         # crash would lose it. One block boundary per flush interval costs ~nothing in ratio.
         self._writer.flush(zstd.FLUSH_BLOCK)
@@ -81,7 +81,7 @@ class RawSink:
         self._final_path = d / f"frames-{stamp}-{self._seq:03d}.jsonl.zst"
         self._tmp_path = self._final_path.with_suffix(".zst.tmp")
         self._fh = open(self._tmp_path, "wb")
-        # Why a streaming compressor: lines arrive continuously; one zstd frame
+        # A streaming compressor: lines arrive continuously; one zstd frame
         # per file gives the best ratio and `zstd -d` / python can stream it back.
         self._writer = zstd.ZstdCompressor(level=self.level).stream_writer(self._fh)
         self._opened_at = time.time()
@@ -123,7 +123,7 @@ class ParquetSink:
     CHUNK = 15_000
 
     def convert_chunks(self, table: str, rows: list[tuple]):
-        """Yield Arrow tables of <= CHUNK rows. Why slices: pa.array() from Python
+        """Yield Arrow tables of <= CHUNK rows. Slices: pa.array() from Python
         objects holds the GIL for the whole call, so converting 100k+ rows in one
         go (even in a thread) freezes the event loop for seconds and starves the
         WS reader -> "slow consumer" disconnects. The recorder awaits between slices."""

@@ -41,7 +41,7 @@ for (lo, hi), col in zip(pairs, cols):
     agg = g.group_by("h").agg(a=pl.col("m0_mean").abs().mean(), r=(pl.col("y_mean") / pl.col("m0_mean")).mean(),
                               se=(pl.col("y_se") / pl.col("m0_mean").abs()).pow(2).sum().sqrt() / 2).sort("h")
     a = agg["a"][0]
-    if a < 0.03: continue  # Why: the sub-tick bins (|m0| ≈ 0.014) carry BTC's own continuation, not the book's response; §2.3
+    if a < 0.03: continue  # The sub-tick bins (|m0| ≈ 0.014) carry BTC's own continuation, not the book's response; §2.3
     lab = f"|m0| ≈ {a:.2f} ({a/0.047:.0f} bp)"
     ax[0].errorbar(agg["h"], agg["r"], yerr=2 * agg["se"], fmt="o", ms=5, color=col, capsize=2, label=lab)
     ax[0].plot(hs, b1 + b2 * min(a, BEND_C), "-", lw=1.8, color=col)

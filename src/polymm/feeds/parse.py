@@ -3,8 +3,8 @@
    data/feeds/raw/<feed>/dt=D/hour=H/*.jsonl.zst  ──►  data/feeds/tables/<table>/dt=D/hour=H/part-<feed>.parquet
                                                   ──►  data/feeds/checks/dt=D/checks.json, checks.md
 
-Why hour by hour: the biggest hour (Binance perp best bid/ask, ~2.3 M rows) is ~200 MB in
-memory; a day at once would be ~5 GB and grow with every feed added. Why once a day and not
+Hour by hour: the biggest hour (Binance perp best bid/ask, ~2.3 M rows) is ~200 MB in
+memory; a day at once would be ~5 GB and grow with every feed added. Once a day and not
 in the recorder: the recorder stays a stamping loop; a parser change is a re-parse of raw,
 not lost data; and the checks need the whole hour to count gaps.
 """
@@ -44,13 +44,13 @@ def iter_lines(path: Path):
 
 
 CHUNK_ROWS = 300_000  # rows (over all tables) held in Python before they go to the Parquet writer
-# Why rows and not lines: a depth line is ~100 level rows; 200 000 depth lines were 20 M rows
+# Rows and not lines: a depth line is ~100 level rows; 200 000 depth lines were 20 M rows
 # and 3.5 GB on the VPS (2026-11-15), the very peak the chunking was meant to remove
 
 
 class _HourWriter:
     """One ParquetWriter per table of a feed-hour, opened on first use, closed by `close`.
-    Why stream in chunks (D-044): the first parser held a whole hour as Python tuples and
+    Streamed in chunks (D-044): the first parser held a whole hour as Python tuples and
     turned it into a table at the end; a 2.5 M-row Binance hour was ~2 GB that way and the
     VPS OOM-killed the parse of 2026-11-14 (4 GB box, two recorders beside it). A writer
     takes CHUNK_ROWS rows at a time, so memory is flat whatever the hour's size."""
@@ -118,7 +118,7 @@ class _Gaps:
         self.gaps = 0
         self.table = {"binance_perp_book": "binance_depth", "binance_spot_depth": "binance_depth", "bybit": "bybit_book",
                       "coinbase": "coinbase_heartbeat", "okx": "okx_bbo"}.get(feed)
-        # Why a second chain for bybit: the feed carries two sequenced streams; the level-1 top (bybit_bbo) is checked on
+        # A second chain for bybit: the feed carries two sequenced streams; the level-1 top (bybit_bbo) is checked on
         # `seq` (the cross sequence, non-decreasing across all book levels), `u` may repeat (3 s re-snapshots)
         self.bbo_seen = None
         self.bbo_msgs = 0
@@ -223,7 +223,7 @@ def parse_day(root: Path, day: str, feeds: list[str] | None = None, force: bool 
         fc = {}
         for hour in hours_of(root, feed, day):
             if not hour_closed(day, hour):
-                # Why: a table written from a half-recorded hour would carry PARSER_VERSION and
+                # A table written from a half-recorded hour would carry PARSER_VERSION and
                 # never be redone; the hour is parsed once its last raw file is rotated and flushed
                 fc[hour] = {"skipped": "hour still open"}
                 continue
