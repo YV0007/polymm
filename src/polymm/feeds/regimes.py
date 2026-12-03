@@ -16,10 +16,13 @@ from __future__ import annotations
 STREAM_0MS = "depth@0ms"
 STREAM_100MS = "depth@100ms"
 
-# First Binance event time `E` (ns since epoch, UTC) of the first depth@0ms message the recorder stored,
-# the exact instant the perp regime changed. None until the switch has been deployed and measured; then a
-# constant, never recomputed (it is a fact about the recording, not about today's data).
-PERP_DEPTH_SWITCH_NS: int | None = None
+# First Binance event time `E` (ns since epoch, UTC) of the first depth@0ms message the recorder stored:
+# 2026-12-03 13:25:11.721 UTC (E = 1796304311721 ms; received at ts_recv 1796304311857079755, U = 12320193332605,
+# u = 12320193345154, pu = 12320193332497; the last depth@100ms message stored had E = 13:24:57.179, u = 12320189800791;
+# the 14.5 s between them are the restart, re-anchored by the on-connect REST snapshot at 13:25:12).
+# A constant, never recomputed: it is a fact about the recording, not about today's data. Rows with a perp event
+# time at or after it are depth@0ms; before it, depth@100ms.
+PERP_DEPTH_SWITCH_NS: int | None = 1_796_304_311_721_000_000
 
 
 def stream_label(stream: str | None) -> str | None:

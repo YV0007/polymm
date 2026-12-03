@@ -721,6 +721,9 @@ def test_depth_stream_regimes(monkeypatch):
     assert R.stream_label("ethusdt@depth@100ms") == R.STREAM_100MS  # one label per cadence, whatever the symbol
     assert R.stream_label(None) is None and R.stream_label("") is None
     assert R.stream_label("odd") == "odd"  # an unexpected shape is kept, not erased
+    # the recorded switch instant is the first depth@0ms event time, 2026-12-03 13:25:11.721 UTC (D-077)
+    assert R.PERP_DEPTH_SWITCH_NS == int(datetime(2026, 12, 3, 13, 25, 11, tzinfo=timezone.utc).timestamp()) * 10**9 + 721_000_000
+    assert R.perp_depth_stream_at(R.PERP_DEPTH_SWITCH_NS - 1) == "depth@100ms" and R.perp_depth_stream_at(R.PERP_DEPTH_SWITCH_NS) == "depth@0ms"
     # before the switch is recorded a v1 row's regime is unknown, never guessed
     monkeypatch.setattr(R, "PERP_DEPTH_SWITCH_NS", None)
     assert R.perp_depth_stream_at(1_700_000_000_000_000_000) is None

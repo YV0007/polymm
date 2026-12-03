@@ -368,8 +368,9 @@ All feeds are **free**. Only PolyBolt needs a key (CLOB API credentials of a dat
 
 ¹ On the measured basis, not the calibrated one of the other rows: at 100 ms the perp book stored 0.43 GB raw + 0.42 GB
 Parquet a day (2026-11-30 → 12-02 on the VPS: 847 k messages and 115–132 M level rows a day, 3.3–10.9 M rows an hour),
-≈ 25 GB/month; at 0 ms ≈ 1.3× the rows and 3.9× the message envelopes, estimated ≈ 1.2 GB/day ≈ 35 GB/month, verified
-live after the switch (D-077). The 3-day retention on the VPS grows by ≈ 1 GB.
+≈ 25 GB/month; at 0 ms 1.32× the level changes (both streams side by side for 90 s on 2026-12-03: 4 248 vs 3 215 a
+second, 38.1 vs 9.8 messages/s) at 3.99 compressed bytes per level change against 3.59 (+11 %, the envelopes), so
+≈ 1.45× the bytes: ≈ 1.2 GB/day ≈ 35 GB/month (D-077). The 3-day retention on the VPS grows by ≈ 1 GB.
 
 **Cadence regimes of `binance_depth` (D-077).** The table holds two regimes and will hold a third: perp
 `depth@100ms` (2026-11-13 → 2026-12-03, parser v1, no `stream` column), perp `depth@0ms` (since the switch, labelled),
