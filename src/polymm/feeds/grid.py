@@ -33,6 +33,10 @@ STEP_NS = 100_000_000
 HOUR_NS = 3_600_000_000_000
 NS = 1_000_000_000
 TABLE = "grid_100ms"
+# The spot depth stream's own cadence, its own constant and not STEP_NS: the two are both 100 ms by coincidence.
+# The grid step is our choice; the cadence is Binance's, and the perp depth stream no longer has one (depth@0ms
+# since 2026-12-03, D-077: a message whenever the book changes). Only the spot path below may assume a spacing.
+SPOT_DEPTH_CADENCE_NS = 100_000_000
 
 # A source = one top-of-book stream reduced to (ts_recv, ts_venue, bid, ask, bid_sz, ask_sz).
 # These columns rather than the venue's own names: the grid is read by models that loop over
@@ -175,7 +179,11 @@ def _spot_depth_msgs(root: Path, day: str, hour: str) -> pl.DataFrame:
     f = _part(root, "binance_depth", day, hour)
     if not f:
         return pl.DataFrame(schema={"first_id": pl.Int64, "last_id": pl.Int64, "ts_venue": pl.Int64})
-    return (pl.scan_parquet(f).filter((pl.col("market") == "spot") & pl.col("first_id").is_not_null())
+    # The hour holds the perp file beside the spot one, and the two may carry different parser versions (the
+    # `stream` column arrived with v2, D-077): a column one file lacks is filled with null, one it has in excess is
+    # dropped, so a mixed hour scans; only market, the ids and E are read anyway
+    return (pl.scan_parquet(f, missing_columns="insert", extra_columns="ignore")
+            .filter((pl.col("market") == "spot") & pl.col("first_id").is_not_null())
             .group_by("first_id", "last_id").agg(pl.col("ts_venue").min()).sort("last_id").collect())
 
 
@@ -197,7 +205,8 @@ def spot_venue_times(root: Path, day: str, hour: str, ids: np.ndarray) -> pl.Ser
 
     Edge cases: the first message of the hour takes E_{i-1} from the previous hour's last message;
     when a message is missing (U_i ≠ u_{i-1} + 1, a dropped frame or a reconnect) or there is no
-    previous one, E_{i-1} = E_i − 100 ms (the stream's cadence). An ID outside every message
+    previous one, E_{i-1} = E_i − 100 ms (the spot stream's cadence, SPOT_DEPTH_CADENCE_NS; the perp stream has
+    none since D-077 and is not read here). An ID outside every message
     (depth stream down, or a gap) gets null, so the update has no venue time rather than a guess."""
     out = np.full(len(ids), -1, dtype=np.int64)
     m = _spot_depth_msgs(root, day, hour)
@@ -206,9 +215,9 @@ def spot_venue_times(root: Path, day: str, hour: str, ids: np.ndarray) -> pl.Ser
     U, u, E = (m[c].to_numpy().astype(np.int64) for c in ("first_id", "last_id", "ts_venue"))
     pm = _spot_depth_msgs(root, *_prev_hour(day, hour))
     first_prev = pm.tail(1) if pm.height else None
-    e0 = int(first_prev["ts_venue"][0]) if first_prev is not None and int(first_prev["last_id"][0]) + 1 == U[0] else E[0] - STEP_NS
+    e0 = int(first_prev["ts_venue"][0]) if first_prev is not None and int(first_prev["last_id"][0]) + 1 == U[0] else E[0] - SPOT_DEPTH_CADENCE_NS
     contiguous = np.r_[True, U[1:] == u[:-1] + 1]
-    e_prev = np.where(contiguous, np.r_[e0, E[:-1]], E - STEP_NS)
+    e_prev = np.where(contiguous, np.r_[e0, E[:-1]], E - SPOT_DEPTH_CADENCE_NS)
     q = np.nan_to_num(ids.astype(float), nan=-1).astype(np.int64)
     i = np.searchsorted(u, q, side="left")
     ok = (q >= 0) & (i < len(u))

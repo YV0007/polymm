@@ -16,7 +16,12 @@ from datetime import datetime, timezone
 import orjson
 import pyarrow as pa
 
-PARSER_VERSION = 1
+from .regimes import perp_depth_stream_at, stream_label
+
+# 2 (2026-12-03, D-077): `binance_depth` gained the `stream` column. Files written by version 1 lack it; a reader
+# splits their perp rows by event time with `regimes.perp_depth_stream_at` (they are all depth@100ms anyway: every
+# v1 file predates the switch).
+PARSER_VERSION = 2
 
 _NS = pa.int64()
 F = pa.float64()
@@ -34,7 +39,11 @@ SCHEMAS: dict[str, pa.Schema] = {
     "binance_perp_trades": _s([("ts_venue", _NS), ("agg_id", I), ("price", F), ("qty", F), ("first_id", I), ("last_id", I), ("buyer_is_maker", B)]),
     "binance_perp_mark": _s([("ts_venue", _NS), ("mark", F), ("index", F), ("est_settle", F), ("funding_rate", F), ("next_funding_ts", _NS)]),
     "binance_perp_liq": _s([("ts_venue", _NS), ("side", S), ("order_type", S), ("qty", F), ("price", F), ("avg_price", F), ("status", S), ("filled_qty", F)]),
-    "binance_depth": _s([("market", S), ("ts_venue", _NS), ("ts_tx", _NS), ("first_id", I), ("last_id", I), ("prev_last_id", I), ("side", S), ("price", F), ("qty", F)]),
+    # `stream` last, so the index-based gap check (parse._Gaps) and every older reader keep their positions: the
+    # cadence regime of the row, "depth@0ms" (perp since the switch, D-077) or "depth@100ms" (spot, the perp before,
+    # the planned 100 ms history back-fill); null only for a frame that named no stream
+    "binance_depth": _s([("market", S), ("ts_venue", _NS), ("ts_tx", _NS), ("first_id", I), ("last_id", I), ("prev_last_id", I), ("side", S), ("price", F), ("qty", F),
+                         ("stream", S)]),
     "binance_depth_snapshot": _s([("market", S), ("ts_venue", _NS), ("last_update_id", I), ("side", S), ("price", F), ("qty", F)]),
     "coinbase_ticker": _s([("ts_venue", _NS), ("product", S), ("sequence", I), ("trade_id", I), ("price", F), ("size", F), ("side", S),
                            ("best_bid", F), ("best_bid_size", F), ("best_ask", F), ("best_ask_size", F)]),
@@ -124,8 +133,12 @@ def parse_binance_perp_book(ts: int, c: int, d: dict, out: Rows) -> None:
         out["binance_perp_bbo"].append((ts, c, _ms(x.get("E")), _ms(x.get("T")), _i(x.get("u")), _f(x["b"]), _f(x["B"]), _f(x["a"]), _f(x["A"])))
     elif e == "depthUpdate":
         E, T, U, u, pu = _ms(x.get("E")), _ms(x.get("T")), _i(x.get("U")), _i(x.get("u")), _i(x.get("pu"))
+        # The label comes from the frame itself (the combined-stream envelope names the stream), not from a date: a
+        # re-parse of raw from before the switch labels itself right. A bare frame without the envelope falls back
+        # to the switch instant.
+        st = stream_label(d.get("stream")) or perp_depth_stream_at(E)
         for side, key in (("bid", "b"), ("ask", "a")):
-            out["binance_depth"] += [(ts, c, "perp", E, T, U, u, pu, side, float(p), float(q)) for p, q in x.get(key, [])]
+            out["binance_depth"] += [(ts, c, "perp", E, T, U, u, pu, side, float(p), float(q), st) for p, q in x.get(key, [])]
     else:
         raise ValueError(f"unknown binance perp book message {e}")
 
@@ -141,8 +154,9 @@ def parse_binance_spot_depth(ts: int, c: int, d: dict, out: Rows) -> None:
     if x.get("e") != "depthUpdate":
         raise ValueError("unknown binance spot depth message")
     E, U, u = _ms(x.get("E")), _i(x.get("U")), _i(x.get("u"))
+    st = stream_label(d.get("stream"))
     for side, key in (("bid", "b"), ("ask", "a")):
-        out["binance_depth"] += [(ts, c, "spot", E, None, U, u, None, side, float(p), float(q)) for p, q in x.get(key, [])]
+        out["binance_depth"] += [(ts, c, "spot", E, None, U, u, None, side, float(p), float(q), st) for p, q in x.get(key, [])]
 
 
 def parse_binance_perp_market(ts: int, c: int, d: dict, out: Rows) -> None:

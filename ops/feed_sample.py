@@ -31,6 +31,7 @@ FEEDS = {
     "binance_perp.aggTrade": (BFM + "btcusdt@aggTrade", None, None),
     "binance_perp.trade": (BF + "btcusdt@trade", None, None),
     "binance_perp.depth@100ms": (BF + "btcusdt@depth@100ms", None, None),
+    "binance_perp.depth@0ms (recorded since 2026-12-03, D-077)": (BF + "btcusdt@depth@0ms", None, None),
     "binance_perp.depth20@100ms": (BF + "btcusdt@depth20@100ms", None, None),
     "binance_perp.forceOrder+markPrice@1s": (BFM + "btcusdt@forceOrder/btcusdt@markPrice@1s", None, None),
     "coinbase.ticker+matches": (CB, json.dumps({"type": "subscribe", "product_ids": ["BTC-USD"], "channels": ["ticker", "matches"]}), None),

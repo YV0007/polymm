@@ -123,6 +123,7 @@ class _Gaps:
         self.bbo_seen = None
         self.bbo_msgs = 0
         self.bbo_decreases = 0
+        self.streams: dict[str, int] = defaultdict(int)  # binance_depth: messages per cadence label (D-077)
 
     def update(self, rows: Rows) -> None:
         if self.feed == "bybit" and rows.get("bybit_bbo"):
@@ -143,7 +144,9 @@ class _Gaps:
                 if key == self.seen:
                     continue
                 self.msgs += 1
+                self.streams[r[11] or "?"] += 1
                 if self.seen is not None and self.seen[0] == key[0]:
+                    # Cadence-free: pu == previous u (perp) or U == previous u + 1 (spot) holds whatever the spacing
                     ok = (key[3] == self.seen[2]) if self.feed == "binance_perp_book" else (key[1] == self.seen[2] + 1)
                     self.gaps += 0 if ok else 1
                 self.seen = key
@@ -177,6 +180,8 @@ class _Gaps:
             return {}
         name = {"coinbase_heartbeat": "sequence_resets", "okx_bbo": "non_increasing"}.get(self.table, "gaps")
         out = {self.table: {"msgs": self.msgs, name: self.gaps}}
+        if self.streams:
+            out[self.table]["streams"] = dict(self.streams)
         if self.bbo_msgs:
             out["bybit_bbo"] = {"msgs": self.bbo_msgs, "seq_decreases": self.bbo_decreases}
         return out
@@ -274,7 +279,10 @@ def checks_md(c: dict) -> str:
         for h in done:
             for t, g in h["gaps"].items():
                 for k, v in g.items():
-                    if k != "msgs":
+                    if isinstance(v, dict):  # messages per cadence label (D-077): shown beside the gaps, one line per day
+                        for k2, v2 in v.items():
+                            gaps[f"{t}.{k2}"] += v2
+                    elif k != "msgs":
                         gaps[f"{t}.{k}"] += v
         # staleness pooled over the hours: n-weighted p50 and the worst p99, per table
         acc: dict[str, list] = defaultdict(list)

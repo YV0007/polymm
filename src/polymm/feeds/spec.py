@@ -97,6 +97,7 @@ def _j(o) -> str:
 BINANCE_F = "wss://fstream.binance.com"
 BINANCE_S = "wss://data-stream.binance.vision"
 POLY_SECRETS = "~/.config/polymm/polybolt.env"
+PERP_DEPTH_STREAM = "btcusdt@depth@0ms"  # the perp depth stream in the raw frames' "stream" field; label: regimes.STREAM_0MS
 
 # These streams: docs/DATA_PLAN.md §6 (sizes measured 2026-11-13). One connection per
 # venue where the venue allows it; Binance futures splits its streams over two paths since
@@ -107,15 +108,22 @@ FEEDS: dict[str, FeedSpec] = {
     # another connection arrived in 128 ms; the depth batches queue behind it. The stamp on the
     # fastest stream is the one lead–lag depends on, so it shares a socket with nothing.
     "binance_perp_bbo": FeedSpec(name="binance_perp_bbo", url=f"{BINANCE_F}/public/stream?streams=btcusdt@bookTicker"),
+    # depth@0ms and not depth@100ms since 2026-12-03 (D-077): the real-time diff stream sends a message whenever the
+    # book changed (~38/s, every ~26 ms when busy) instead of a 100 ms batch, and shows ≈ 30 % more level changes,
+    # because inside a batch a level that goes A → B → A collapses to nothing; that churn is the signal the queue and
+    # cancel studies need. Same fields (E, T, U, u, pu, b, a), the pu == previous u chain holds, and Tardis has
+    # recorded this very stream since 2020-01-07, so history vendors line up with it. The 100 ms perp stream is
+    # retired, not run beside it. The parser labels every row with the stream it came from (`regimes.py`).
     "binance_perp_book": FeedSpec(
         name="binance_perp_book",
-        url=f"{BINANCE_F}/public/stream?streams=btcusdt@depth@100ms",
+        url=f"{BINANCE_F}/public/stream?streams={PERP_DEPTH_STREAM}",
         polls=[RestPoll("depth_snapshot", "https://fapi.binance.com/fapi/v1/depth?symbol=BTCUSDT&limit=1000", 600, on_connect=True)],
     ),
     "binance_perp_market": FeedSpec(
         name="binance_perp_market",
         url=f"{BINANCE_F}/market/stream?streams=btcusdt@aggTrade/btcusdt@markPrice@1s/btcusdt@forceOrder",
     ),
+    # Spot stays on depth@100ms: the public spot JSON feed offers 100 ms and 1 s only (checked 2026-12-03)
     "binance_spot_depth": FeedSpec(
         name="binance_spot_depth",
         url=f"{BINANCE_S}/stream?streams=btcusdt@depth@100ms",

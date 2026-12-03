@@ -351,9 +351,9 @@ All feeds are **free**. Only PolyBolt needs a key (CLOB API credentials of a dat
 | Feed (`raw/<feed>`) | Venue → streams | Data points | Tables (`feeds/tables/<table>`) | For (node) | msg/s | GB/month |
 |---|---|---|---|---|---|---|
 | `binance_perp_bbo` | Binance USDⓈ-M perp `bookTicker`, own connection | best bid/ask + sizes on every change | `binance_perp_bbo` | A1, C1: the perp usually leads | ~630 | 75 |
-| `binance_perp_book` | perp `depth@100ms` + REST depth snapshot (1000 levels) every 10 min and on reconnect | every level change in 100 ms batches, with `pu`/`U`/`u` for gap checks | `binance_depth`, `binance_depth_snapshot` | C1 deep-book OFI, imbalance | 10 | 71 |
+| `binance_perp_book` | perp **`depth@0ms`** since 2026-12-03 (D-077; `depth@100ms` from 2026-11-13 until then) + REST depth snapshot (1000 levels) every 10 min and on reconnect | every level change as soon as the book changes (a message every ~26 ms when busy, adjusted by Binance; ≈ 30 % more level changes than the 100 ms batches, whose A→B→A churn collapsed), with `pu`/`U`/`u` for gap checks and a `stream` label per row | `binance_depth` (`stream` = `depth@0ms`), `binance_depth_snapshot` | C1 deep-book OFI, imbalance; queue and cancel studies | ~38 | 35 ¹ |
 | `binance_perp_market` | perp `aggTrade`, `markPrice@1s`, `forceOrder` | trades with aggressor side; mark, index, funding rate, next funding; liquidations (≤ 1/s) | `binance_perp_trades`, `binance_perp_mark`, `binance_perp_liq` | C1 aggressor flow, liquidations; funding as regime | 11 | 2.5 |
-| `binance_spot_depth` | spot `depth@100ms` (`data-stream.binance.vision`) + REST depth 5000 | ″ for spot | `binance_depth`, `binance_depth_snapshot` (venue column) | C1, spot vs perp book | 10 | 16 |
+| `binance_spot_depth` | spot `depth@100ms` (`data-stream.binance.vision`; the public spot feed has nothing faster) + REST depth 5000 | ″ for spot, in 100 ms batches | `binance_depth` (`stream` = `depth@100ms`), `binance_depth_snapshot` (venue column) | C1, spot vs perp book | 10 | 16 |
 | *(main recorder)* | Binance spot `bookTicker` + `trade` | best bid/ask, every trade (bookTicker has no timestamp: its venue time is reconstructed from `binance_spot_depth` update IDs, D-047) | `spot/…` (D-030 layout) | A1 discovery venue | 150 | 12 |
 | `coinbase` | Coinbase Exchange `ticker` BTC-USD + USDT-USD, `level2_batch` BTC-USD, `heartbeat` | top of book + last trade on each trade; level changes in 50 ms batches; sequence + last trade id 1/s; USDT/USD rate | `coinbase_ticker`, `coinbase_l2`, `coinbase_heartbeat` | A1 USD venue (no USDT), US-hours discovery; USDT basis | 40 | 41 |
 | `okx` | OKX `bbo-tbt`, `trades` BTC-USDT-SWAP; `liquidation-orders` (all swaps); `funding-rate` | best bid/ask every 10 ms on change (`seqId`), trades, liquidations, funding | `okx_bbo`, `okx_trades`, `okx_liq`, `okx_funding` | A1 venue fusion, C1 | 48 | 9.4 |
@@ -365,6 +365,22 @@ All feeds are **free**. Only PolyBolt needs a key (CLOB API credentials of a dat
 | `rtds` | legacy RTDS `crypto_prices_chainlink` btc/usd; `activity` trades, kept for `btc-updown-15m` events only | Chainlink 1/s (parallel check of PolyBolt); every BTC 15m trade **with `proxyWallet`**, price, size, side, outcome | `poly_reference_price` (`source` rtds_chainlink), `poly_activity` | A2.4 wallets / who is toxic | 1 + ~0.4 kept | 1 |
 | *(any feed)* | reconnects, health | `conn_id`, reason, backoff; per-minute messages, queue, rows per feed | `feeds_reconnects`, `feeds_health` | ops | – | < 0.1 |
 | `polymm/feeds/macro_calendar.csv` | BLS, BEA, Fed schedules (read 2026-11-13) + rules | CPI, NFP, PCE, GDP, FOMC through 2027; weekly claims; Deribit expiries | `load_calendar()` | A1 scheduled jumps, regime flags | – | – |
+
+¹ On the measured basis, not the calibrated one of the other rows: at 100 ms the perp book stored 0.43 GB raw + 0.42 GB
+Parquet a day (2026-11-30 → 12-02 on the VPS: 847 k messages and 115–132 M level rows a day, 3.3–10.9 M rows an hour),
+≈ 25 GB/month; at 0 ms ≈ 1.3× the rows and 3.9× the message envelopes, estimated ≈ 1.2 GB/day ≈ 35 GB/month, verified
+live after the switch (D-077). The 3-day retention on the VPS grows by ≈ 1 GB.
+
+**Cadence regimes of `binance_depth` (D-077).** The table holds two regimes and will hold a third: perp
+`depth@100ms` (2026-11-13 → 2026-12-03, parser v1, no `stream` column), perp `depth@0ms` (since the switch, labelled),
+spot `depth@100ms` (always, labelled since parser v2), and the planned 100 ms history back-fill (CryptoHFTData,
+2025-07 → 2025-11), which takes the same `depth@100ms` label and needs no schema change. The label is read off the
+frame's own `stream` field, never off a date; files from parser v1 split their perp rows by event time against
+`polymm.feeds.regimes.PERP_DEPTH_SWITCH_NS` (the first `E` of the first `depth@0ms` message). Every row keeps Binance's
+`E`, `U`, `u`, `pu`, so the regimes mix as long as a reader never assumes 100 ms between messages or a batch per
+message: only the spot time reconstruction (`grid.spot_venue_times`, D-047) assumes a cadence, the spot one,
+`SPOT_DEPTH_CADENCE_NS`. Audited 2026-12-03: `grid.py`, `parse.py` (the `pu`/`U` gap chains are spacing-free),
+`fv/composite.py` (reads `bybit_book`, not this table); nothing else reads `binance_depth`.
 
 **Measured, not kept** (duplicates or low value now): Binance `depth20@100ms` (inside the full
 book), Coinbase `matches` (inside `ticker`), Polymarket RTDS `crypto_prices` btcusdt (Polymarket's
@@ -449,7 +465,7 @@ engine will run (measure as in D-031). Polymarket geoblocks the VPS (DE) for tra
 and PolyBolt still stream); the laptop (AT) is not blocked (memory note, 2026-11-13).
 
 **Capacity on the VPS** (2 vCPU Arm, 4 GB; data and logs on a 100 GB volume
-`/mnt/HC_Volume_107394881`, 67 GB free on 2026-11-13):
+`/mnt/HC_Volume_107394881`, 67 GB free on 2026-11-13, 71 GB free on 2026-12-03 with 7.4 GB feeds raw + 6.0 GB tables):
 - CPU and memory are fine: both recorders together ~0.4 load, < 1 GB.
 - Disk: everything at 3-day retention ≈ 12 GB feeds + ~11 GB Polymarket layers (D-063). The 100 GB
   volume can now be dropped (volumes can't shrink; the root disk's 33 GB free hold 3 days of

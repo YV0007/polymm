@@ -21,8 +21,8 @@ TS = 1_794_600_000_000_000_000
 FRAMES = {
     "binance_perp_book": [
         '{"stream":"btcusdt@bookTicker","data":{"e":"bookTicker","u":12104653823919,"s":"BTCUSDT","ps":"BTCUSDT","b":"68859.70","B":"5.731","a":"68859.80","A":"0.338","T":1794594974814,"E":1794594974814}}',
-        '{"stream":"btcusdt@depth@100ms","data":{"e":"depthUpdate","E":1794594936615,"T":1794594936614,"s":"BTCUSDT","ps":"BTCUSDT","U":100,"u":105,"pu":99,"b":[["68888.7","3.1"]],"a":[["68889.0","0"]]}}',
-        '{"stream":"btcusdt@depth@100ms","data":{"e":"depthUpdate","E":1794594936715,"T":1794594936714,"s":"BTCUSDT","ps":"BTCUSDT","U":106,"u":110,"pu":105,"b":[],"a":[["68889.1","2"]]}}',
+        '{"stream":"btcusdt@depth@0ms","data":{"e":"depthUpdate","E":1794594936615,"T":1794594936614,"s":"BTCUSDT","ps":"BTCUSDT","U":100,"u":105,"pu":99,"b":[["68888.7","3.1"]],"a":[["68889.0","0"]]}}',
+        '{"stream":"btcusdt@depth@0ms","data":{"e":"depthUpdate","E":1794594936641,"T":1794594936640,"s":"BTCUSDT","ps":"BTCUSDT","U":106,"u":110,"pu":105,"b":[],"a":[["68889.1","2"]]}}',
         '{"_rest":"depth_snapshot","status":200,"body":{"lastUpdateId":104,"E":1794594936600,"T":1794594936599,"bids":[["68888.7","3.1"]],"asks":[["68889.0","1"]]}}',
     ],
     "binance_perp_bbo": [
@@ -120,6 +120,10 @@ def test_parsers_cover_every_table_and_read_every_frame():
         P.to_table(t, r)
     bbo = rows["binance_perp_bbo"][0]
     assert bbo[2] == 1794594974814 * 1_000_000 and bbo[5] == 68859.7 and bbo[8] == 0.338
+    # every depth row says which stream it came from (D-077): the label is read off the frame's envelope
+    st = {(r[2], r[11]) for r in rows["binance_depth"]}
+    assert st == {("perp", "depth@0ms"), ("spot", "depth@100ms")}
+    assert P.SCHEMAS["binance_depth"].names[-1] == "stream"  # appended last: index-based readers keep their positions
     bb = rows["bybit_bbo"][0]  # level-1 frame: one row = the top of book, (ts_venue, ts_match, bid, ask, bid_sz, ask_sz, u, seq)
     assert bb[2:] == (1794594936270 * 10**6, 1794594936268 * 10**6, 68851.2, 68851.3, 1.5, 2.25, 7, 499)
     assert rows["bybit_bbo"][1][8] == 7  # the 3 s re-snapshot repeats u: not a gap
@@ -161,8 +165,8 @@ def test_parse_day_round_trip_and_checks(tmp_path):
     assert t.num_rows == 1 and t.schema.metadata[b"parser_version"] == str(P.PARSER_VERSION).encode()
     c = chk["feeds"]["binance_perp_book"]["18"]
     assert c["lines"] == 4 and c["parse_errors"] == 0
-    assert c["gaps"]["binance_depth"] == {"msgs": 2, "gaps": 0}
-    assert chk["feeds"]["binance_spot_depth"]["18"]["gaps"]["binance_depth"] == {"msgs": 2, "gaps": 1}  # 210 -> 212
+    assert c["gaps"]["binance_depth"] == {"msgs": 2, "gaps": 0, "streams": {"depth@0ms": 2}}
+    assert chk["feeds"]["binance_spot_depth"]["18"]["gaps"]["binance_depth"] == {"msgs": 2, "gaps": 1, "streams": {"depth@100ms": 2}}  # 210 -> 212
     assert chk["feeds"]["bybit"]["18"]["gaps"]["bybit_book"]["gaps"] == 0
     assert chk["feeds"]["bybit"]["18"]["gaps"]["bybit_bbo"] == {"msgs": 2, "seq_decreases": 0}
     assert "bybit_bbo" in chk["feeds"]["bybit"]["18"]["staleness_ms"]
@@ -414,6 +418,13 @@ def _grid_fixture(root):
                         "side": ["bid", "ask"] * len(ks), "price": [99_995.0, 99_996.0] * len(ks), "qty": [1.0, 1.0] * len(ks)},
                        schema_overrides={"conn_id": pl.Int32, "ts_tx": pl.Int64, "prev_last_id": pl.Int64})
     _write(root, "feeds/tables", "binance_depth", day, "03", "part-binance_spot_depth", dep)
+    # the perp depth file of the same hour, written by parser v2 (it carries `stream`, the spot file above does
+    # not): the spot time reconstruction must scan the mixed hour and ignore the perp rows (D-077)
+    pdep = pl.DataFrame({"ts_recv": [t3 + 7 * NS] * 2, "conn_id": [2] * 2, "market": ["perp"] * 2, "ts_venue": [t3 + 7 * NS - 130_000_000] * 2,
+                         "ts_tx": [t3 + 7 * NS - 131_000_000] * 2, "first_id": [900_000] * 2, "last_id": [900_010] * 2, "prev_last_id": [899_999] * 2,
+                         "side": ["bid", "ask"], "price": [99_990.0, 100_000.0], "qty": [3.0, 4.0], "stream": ["depth@0ms"] * 2},
+                        schema_overrides={"conn_id": pl.Int32})
+    _write(root, "feeds/tables", "binance_depth", day, "03", "part-binance_perp_book", pdep)
     # polymarket: two windows, Up tokens A (03:00) and B (03:15); B's first quote at 03:15:05
     w0 = (t3 // NS)
     ref = pl.DataFrame({"fetched_at_ns": [t3] * 2, "action": ["subscribe"] * 2, "family": ["btc_15m"] * 2, "event_slug": ["e"] * 2,
@@ -696,3 +707,29 @@ def test_fetch_refuses_a_body_that_does_not_match_the_etag(tmp_path, monkeypatch
     assert (tmp_path / "reports" / "x.parquet").read_bytes() == b"fine"
     assert not (tmp_path / "reports" / "y.parquet").exists() and not (tmp_path / "reports" / "y.parquet.part").exists()
     assert s3.gets.count("reports/y.parquet") == 3  # three attempts, then given up
+
+
+def test_depth_stream_regimes(monkeypatch):
+    """D-077: the cadence label and the regime split for files written before the column existed."""
+    from polymm.feeds import regimes as R
+    from polymm.feeds.spec import FEEDS, PERP_DEPTH_STREAM
+
+    assert PERP_DEPTH_STREAM == "btcusdt@depth@0ms" and PERP_DEPTH_STREAM in FEEDS["binance_perp_book"].url
+    assert "depth@100ms" not in FEEDS["binance_perp_book"].url  # the 100 ms perp stream is retired, not run beside
+    assert "btcusdt@depth@100ms" in FEEDS["binance_spot_depth"].url  # spot unchanged
+    assert R.stream_label("btcusdt@depth@0ms") == R.STREAM_0MS == "depth@0ms"
+    assert R.stream_label("ethusdt@depth@100ms") == R.STREAM_100MS  # one label per cadence, whatever the symbol
+    assert R.stream_label(None) is None and R.stream_label("") is None
+    assert R.stream_label("odd") == "odd"  # an unexpected shape is kept, not erased
+    # before the switch is recorded a v1 row's regime is unknown, never guessed
+    monkeypatch.setattr(R, "PERP_DEPTH_SWITCH_NS", None)
+    assert R.perp_depth_stream_at(1_700_000_000_000_000_000) is None
+    monkeypatch.setattr(R, "PERP_DEPTH_SWITCH_NS", 1_764_770_000_000_000_000)
+    assert R.perp_depth_stream_at(1_764_769_999_999_999_999) == "depth@100ms"
+    assert R.perp_depth_stream_at(1_764_770_000_000_000_000) == "depth@0ms"
+    assert R.perp_depth_stream_at(None) is None
+    # a bare perp frame without the combined-stream envelope falls back to the switch instant
+    rows, errors = P.new_rows(), []
+    bare = '{"e":"depthUpdate","E":1764770000123,"T":1764770000120,"s":"BTCUSDT","U":1,"u":2,"pu":0,"b":[["1","1"]],"a":[]}'
+    P.parse_line("binance_perp_book", f"{TS}\t1\t{bare}\n".encode(), rows, errors)
+    assert errors == [] and rows["binance_depth"][0][11] == "depth@0ms"
